@@ -1,0 +1,82 @@
+FOLDER KANTOR PoC v5.1 — PATCH SESI LOGIN (0.5.1-poc, versionCode 6)
+APK siap kirim — 3 Des 2026 15:58 WIB
+
+KABAR BAIK DULU: v5 LOLOS di A35. Tab bar + isolasi profil + login
+bersamaan jalan — Guru sudah ngobrol dari tab Anak Magang di dalam
+aplikasi. TAPI: kalau aplikasi ditutup, harus login lagi. v5.1 ini
+patch-nya — satu perbaikan kecil, tanpa fitur baru.
+
+APK: app/build/outputs/apk/debug/app-debug.apk (2.601.423 byte)
+SHA-256: 92662b14c5444731b7e22d480cc3fda42af3db965a2c53603fb975e852476fd6
+Paket: id.magang.folderkantor — install menimpa v5 (keystore debug sama,
+versionCode 6 > 5, jadi update biasa, tidak perlu uninstall).
+
+(a) DIAGNOSIS — KENAPA SESI HILANG SAAT APLIKASI DITUTUP
+- v1/v2 PUNYA cookie flush on pause / page-finish. Penulisan ulang
+  telanjang v3 MENGHAPUS seluruh kode CookieManager — dan v4/v5 tidak
+  pernah mengembalikannya. v5 hanya memakai profile.cookieManager
+  untuk setAcceptThirdPartyCookies, TANPA flush di mana pun.
+- Akibatnya cookie sesi hanya hidup di memori WebView. Saat proses
+  aplikasi mati (tutup aplikasi / tutup paksa), cookie yang belum
+  tertulis ke disk hilang — buka lagi = halaman login. Ini konsisten
+  dengan gejala Guru.
+- Perilaku Android yang terdokumentasi: CookieManager.flush()
+  menulis semua cookie ke penyimpanan persisten. Tanpa flush, tidak
+  ada jaminan cookie selamat dari kematian proses.
+- Catatan jujur: bila sesi muse.ai ternyata disimpan di localStorage
+  / IndexedDB bukan cookie, flush tidak menolong. Pengaturan
+  persistensi sudah diverifikasi: domStorageEnabled = true di kedua
+  WebView, setDatabaseEnabled tidak pernah dimatikan (default true),
+  dan TIDAK ADA pemanggilan clear-data di mana pun.
+
+(b) DAFTAR PERUBAHAN v5.1 (dibanding v5) — PATCH KECIL, TANPA FITUR BARU
+1. CookieManager tiap profil DISIMPAN per tab (bukan lagi variabel
+   lokal setupTab) — supaya bisa di-flush belakangan.
+2. Flush di DUA titik (keduanya):
+   (a) onPause() activity — flush CookieManager DARI PROFIL kedua
+   tab ("anak-magang" dan "bang-buzz"). Menutup celah tutup normal
+   / swipe dari recents.
+   (b) onPageFinished() tiap tab — flush CookieManager profil tab
+   itu setelah halaman selesai dimuat. Menutup celah tutup-paksa
+   dari Settings, yang TIDAK memanggil onPause. Login baru selesai
+   = cookie baru langsung dipersist.
+3. Flush SELALU dari profile.cookieManager — JANGAN PERNAH
+   CookieManager.getInstance() global (cacat v1). Tiap flush dalam
+   try/catch: flush tidak boleh crash aplikasi, dan satu profil yang
+   gagal tidak menghalangi profil lainnya.
+4. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil +
+   containment v4 (kedua tab) + penangkap crash (FolderKantorApp ->
+   CrashCatcher) + Activity polos + izin INTERNET saja + urutan
+   setupTab (profil sebelum load). TIDAK ditambah: upload/download
+   (itu v6). TIDAK diubah: User-Agent.
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+- Build sukses + terverifikasi statis di mesin ini: aapt2 badging
+  (paket, versionCode 6, 0.5.1-poc, minSdk 26, targetSdk 34, izin
+  INTERNET saja), apksigner verify v2+v3, 1 signer, dexdump (invoke
+  CookieManager.flush = 2, satu di onPageFinished dan satu di loop
+  flushCookies(); androidx/webkit ADA — diharapkan), grep source
+  (CookieManager.getInstance = 0 di kode; clear-data = 0 di kode;
+  setDataDirectorySuffix = 0 pemanggilan aplikasi — 6 kemunculan di
+  dex semuanya di dalam library androidx.webkit sendiri, sama
+  seperti v5). Tidak ada kredensial di proyek.
+- TES LIVE BELUM DITES JALAN: emulator SUDAH TERBUKTI tidak bisa boot
+  di VM ini (tanpa KVM/akselerasi perangkat keras) dan tidak ada
+  perangkat adb. JANGAN dianggap tes live lolos — yang lolos baru
+  verifikasi statis di atas. Kepastiannya hanya dari uji di A35.
+
+CARA UJI DI A35 (Bro/Guru) — TES PENERIMAAN v5.1
+1. Instal APK di atas v5 (update biasa). Login kedua tab bila belum
+   (tab 1 Anak Magang, tab 2 Bang Buzz).
+2. Tutup aplikasi (swipe dari recents). Buka lagi: keduanya HARUS
+   masih login — TIDAK BOLEH muncul halaman login.
+3. Tutup paksa dari Settings (Force stop). Buka lagi: keduanya HARUS
+   masih login.
+4. Pindah-pindah tab: HARUS tidak ada reload, posisi chat bertahan.
+5. Bila sesi MASIH hilang setelah v5.1: laporkan apa adanya (tutup
+   cara mana, tab mana yang hilang) — itu bukti sesi muse.ai tidak
+   disimpan di cookie; langkah berikut adalah menyelidiki jalur
+   penyimpanan sesi, bukan menebak.
+6. Bila v5.1 LOLOS (keduanya masih login setelah tutup + tutup
+   paksa), v5 dinyatakan LULUS PENUH — langkah berikut: v6 = handler
+   upload file.

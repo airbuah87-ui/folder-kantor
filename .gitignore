@@ -1,0 +1,21 @@
+# Folder Kantor — Android build artefacts
+*.iml
+.gradle/
+local.properties
+/build/
+app/build/
+*.apk
+*.aab
+# Dipenden / artefak build manual (bisa dibuat ulang via resolve_deps.py)
+manual-deps/
+manual-build/
+# Backup + log lokal — jangan push
+v2-backup/
+emu-logs/
+# Debug keystore berisi private key — TIDAK BOLEH masuk repo publik.
+# Keystore ini tetap di mesin lokal; checkout baru akan membuat debug
+# keystore sendiri (APK dari checkout baru tidak bisa menimpa APK lama
+# tanpa uninstall dulu bila keystore-nya berbeda).
+debug.keystore
+*.keystore
+*.jks

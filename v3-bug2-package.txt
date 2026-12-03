@@ -1,0 +1,84 @@
+FOLDER KANTOR PoC v3 — BUILD TELANJANG (0.3.0-poc, versionCode 3)
+Jawaban bug #2 + APK siap kirim — 3 Des 2026 14:49 WIB
+
+APK: app/build/outputs/apk/debug/app-debug.apk (2.556.367 byte)
+SHA-256: 7b9a337643e727684cd68be68a8faff3d1468c2e859bb12192c7d0f559266b59
+Paket: id.magang.folderkantor — install menimpa v2 (keystore debug sama,
+versionCode 3 > 2, jadi update biasa, tidak perlu uninstall).
+
+(a) APA YANG BERUBAH DI v2 DIBANDING v1 — JAWABAN JUJUR
+- Yang berubah di v2 HANYA pengamanan di sekitarnya: try/catch + fallback
+  WebView standar + penangkap crash + layar error + null-safe, versi naik
+  ke 0.2.0-poc.
+- Yang TIDAK berubah: urutan dan mekanisme intinya (profil bernama ->
+  WebView dibuat -> setProfile -> load). Mekanisme isolasi tetap profil
+  bernama saja. Tidak ada satu baris pun setDataDirectorySuffix di v1
+  maupun v2 (grep source 0 hasil; di dex v2 hanya 2 referensi internal
+  library androidx.webkit, bukan pemanggilan aplikasi).
+- Itu menjelaskan kenapa crash-nya identik: pengamanan v2 hanya menolong
+  kalau crash-nya exception Java di titik yang dijaga. Kalau crash terjadi
+  sebelum penjaga, di resource hasil build manual, atau crash native
+  WebView, v2 crash persis seperti v1. Dan penangkap v2 tidak menghasilkan
+  jejak yang terlihat — petunjuk bahwa crash-nya di luar jangkauan
+  penangkap itu (penangkap v2 baru dipasang di tengah MainActivity.onCreate,
+  setelah super.onCreate AppCompatActivity yang berpotensi crash duluan).
+- Tidak ada repo git, jadi daftar ini disusun dari membaca kedua versi
+  file-nya langsung.
+
+(b) DAFTAR PERUBAHAN v3 (dibanding v2)
+1. Penangkap crash dipindah ke titik PALING AWAL: Application.onCreate
+   (FolderKantorApp -> CrashCatcher), sebelum activity apa pun. Menulis
+   STACK TRACE lengkap (nama exception + baris penyebab + penyebab
+   berantai, thread, waktu, versi aplikasi) ke DUA tempat: (a) folder
+   Download publik via MediaStore, file folder-kantor-crash-YYYYMMDD-
+   HHmmss.txt (tanpa izin tambahan di API 29+), dan (b) cadangan
+   folder-kantor-crash.txt di penyimpanan aplikasi. Peluncuran berikut
+   menampilkan jejak itu di layar error (bisa disalin/screenshot).
+   Penangkap juga dipasang di awal MainActivity.onCreate sebagai cadangan.
+2. Mulai dari NOL telanjang: SATU WebView polos memuat https://muse.ai.
+   Tanpa tab, tanpa profil bernama, tanpa setDataDirectorySuffix (dex v3:
+   0 referensi; dependensi androidx.webkit DIHAPUS TOTAL dari
+   manual-deps.txt, build.gradle.kts, dan resolve_deps.py), tanpa allowlist
+   host, tanpa file chooser/download, tanpa CookieManager kustom, tanpa
+   ubah User-Agent.
+3. MainActivity kini android.app.Activity POLOS (bukan AppCompatActivity)
+   + WebView dibuat di kode (tanpa inflate layout) + try/catch: gagal =
+   layar error, bukan crash. Izin HANYA INTERNET (WRITE_EXTERNAL_STORAGE
+   dihapus).
+4. BERHENTI DI SINI: build ini HANYA WebView telanjang + penangkap crash.
+   Tab, isolasi profil, upload/download BARU ditambah setelah build ini
+   terbukti bisa dibuka di A35.
+5. Catatan jujur: tema yang ter-link masih Theme.FolderKantor (AppCompat),
+   bukan varian Bare (sudah tersedia di resources). Bukan penyebab crash:
+   delegate AppCompat hanya jalan bila activity extends AppCompatActivity;
+   MainActivity v3 extends android.app.Activity (terbukti di dex).
+   activity_main.xml sudah telanjang tapi saat ini tidak dipakai
+   (MainActivity membuat WebView di kode); layout disimpan untuk langkah
+   berikut.
+
+(c) HASIL UJI — JUJUR: APK BELUM DITES JALAN
+- Build sukses + terverifikasi statis di mesin ini: aapt2 badging (paket,
+  versionCode 3, 0.3.0-poc, minSdk 26, targetSdk 34, izin INTERNET saja),
+  manifest (android:name=.FolderKantorApp, MainActivity MAIN/LAUNCHER),
+  dexdump (MainActivity superclass android.app.Activity; CrashCatcher,
+  FolderKantorApp, MainActivity ada; setDataDirectorySuffix/ProfileStore/
+  setProfile = 0), apksigner verify v2+v3, 1 signer. Tidak ada kredensial
+  di proyek.
+- BELUM dites jalan: emulator SUDAH TERBUKTI tidak bisa boot di VM ini
+  (tanpa KVM/akselerasi perangkat keras) dan tidak ada perangkat adb.
+  Siklus install -> buka -> tutup-paksa -> buka lagi TIDAK PERNAH terjadi
+  di mesin ini. Kepastiannya hanya dari uji di A35.
+
+CARA UJI DI A35 (Bro/Guru)
+1. Instal APK di atas v2 (update biasa). Buka aplikasi.
+2. BILA LAYAR DIAGNOSTIK MUNCUL DI BUKA PERTAMA: screenshot dulu sebelum
+   tap apa pun — itu mungkin jejak crash v2 yang selama ini tidak
+   terlihat (v2 menulis ke file cadangan yang sama, tapi crash sebelum
+   sempat menampilkan layarnya). Lalu tap "Coba lagi" untuk masuk WebView.
+3. Bila muse.ai tampil: login, tutup total lalu buka lagi (sesi bertahan?),
+   screenshot.
+4. Bila crash lagi: buka aplikasi sekali lagi untuk layar diagnostik
+   (screenshot teksnya), ATAU buka File -> Download dan kirim file
+   folder-kantor-crash-YYYYMMDD-HHmmss.txt. Bila TIDAK ADA jejak di
+   keduanya, laporkan fakta itu apa adanya — itu bukti crash native/di
+   luar handler Java, langkah berikut adalah adb logcat, bukan menebak.

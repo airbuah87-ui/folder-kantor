@@ -1,0 +1,79 @@
+FOLDER KANTOR PoC v4 — CONTAINMENT (0.4.0-poc, versionCode 4)
+Jawaban bug #3 + APK siap kirim — 3 Des 2026 15:24 WIB
+
+KABAR BAIK DULU: v3 crash HILANG di A35. Biseksi berhasil — penyebab
+crash memang mesin isolasi yang dicabut. Kerja bagus di putaran ini.
+
+APK: app/build/outputs/apk/debug/app-debug.apk (2.556.367 byte)
+SHA-256: d46d5902907ddd1253f8dff3627c035f8df6062e6323c555188a0d7c3d7182fe
+Paket: id.magang.folderkantor — install menimpa v3 (keystore debug sama,
+versionCode 4 > 3, jadi update biasa, tidak perlu uninstall).
+
+(a) DIAGNOSIS BUG #3 — BARIS PENYEBABNYA
+- v3 TIDAK PERNAH memasang WebViewClient. WebView polos dibuat, JS +
+  DOM storage aktif, setContentView, lalu wv.loadUrl("https://muse.ai")
+  — tanpa client sama sekali.
+- Perilaku Android yang terdokumentasi: tanpa WebViewClient, navigasi
+  SETELAH muatan awal (klik tautan, window.location JS, routing
+  client-side SPA) diserahkan ke browser sistem. muse.ai adalah SPA —
+  saat boot ia langsung navigasi client-side (cek auth -> rute
+  login/chat) — dan navigasi itulah yang lolos ke Chrome, membuka sesi
+  lama Guru (11 tab), sementara WebView aplikasi tinggal kosong. Persis
+  bukti Guru: lompatan terjadi LANGSUNG saat dibuka, pada muatan
+  pertama, tanpa UI aplikasi tampil.
+- Bukan Intent.ACTION_VIEW / Custom Tab: grep kode v3 tidak punya
+  keduanya (satu-satunya startActivity adalah retry internal
+  MainActivity -> MainActivity). Ini KELALAIAN SATU BARIS (WebViewClient
+  tidak dipasang), bukan intent keluar.
+
+(b) DAFTAR PERUBAHAN v4 (dibanding v3) — SATU FITUR SAJA: CONTAINMENT
+1. WebViewClient dipasang SEBELUM loadUrl: kelas ContainmentClient
+   dengan KEDUA overload shouldOverrideUrlLoading (WebResourceRequest
+   untuk API 24+ dan String lama). Keduanya mengembalikan FALSE untuk
+   http/https — biarkan WebView memuat sendiri. Seluruh rantai redirect
+   login/auth ikut di dalam WebView. Skema non-http/https DITELAN
+   diam-diam (return true) — TIDAK PERNAH dilempar ke browser sistem /
+   aplikasi lain. TIDAK ADA Intent.ACTION_VIEW / Custom Tab di mana pun
+   (grep source: hanya 2 kemunculan, keduanya di komentar diagnosis).
+2. Celah jendela baru ditutup (bagian dari containment, bukan fitur
+   baru): WebChromeClient.onCreateWindow menangani target=_blank /
+   window.open. WebView sementara dibuat hanya untuk meneruskan URL
+   jendela baru ke WebView utama, tidak pernah ditampilkan, dan
+   dihancurkan setelah 5 detik. Tanpa ini, satu tautan _blank bisa
+   lolos ke Chrome. WebSettings.setSupportMultipleWindows(true) +
+   javaScriptCanOpenWindowsAutomatically(true) dipasang supaya
+   onCreateWindow dipanggil.
+3. Kabel v3 yang sudah terbukti DIPERTAHANKAN tanpa sentuhan:
+   FolderKantorApp -> CrashCatcher (penangkap di Application.onCreate,
+   jejak ke Download + layar error), MainActivity tetap android.app.
+   Activity polos, pembuatan WebView tetap dalam try/catch, izin tetap
+   INTERNET saja.
+4. BERHENTI DI SINI: v4 HANYA containment. Isolasi profil bernama
+   (v5) dan upload/download (v6) BELUM ditambahkan — baru setelah Guru
+   menyatakan v4 lolos. Tidak ada tab/cangkang 2 tab di v4.
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+- Build sukses + terverifikasi statis di mesin ini: aapt2 badging
+  (paket, versionCode 4, 0.4.0-poc, minSdk 26, targetSdk 34, izin
+  INTERNET saja), apksigner verify v2+v3, 1 signer, dexdump
+  (shouldOverrideUrlLoading 8 kemunculan, ContainmentClient +
+  onCreateWindow ada, androidx/webkit = 0), urutan kode terverifikasi
+  (webViewClient baris 111 + webChromeClient baris 112 SEBELUM loadUrl
+  baris 178). Tidak ada kredensial di proyek.
+- TES LIVE BELUM DITES JALAN: emulator SUDAH TERBUKTI tidak bisa boot
+  di VM ini (tanpa KVM/akselerasi perangkat keras) dan tidak ada
+  perangkat adb. JANGAN dianggap tes live lolos — yang lolos baru
+  verifikasi statis di atas. Kepastiannya hanya dari uji di A35.
+
+CARA UJI DI A35 (Bro/Guru) — TES PENERIMAAN v4
+1. Instal APK di atas v3 (update biasa). Sebelum buka, catat jumlah
+   tab Chrome (sekarang 11 tab) — ini pembandingnya.
+2. Buka aplikasi. muse.ai HARUS tampil DI DALAM aplikasi (bukan
+   Chrome). Cek: tidak ada lompatan ke Chrome saat dibuka.
+3. Login / tap tautan di dalam muse.ai. HARUS tetap di dalam aplikasi.
+   Buka Chrome dan hitung tab-nya: HARUS tetap 11 (tidak bertambah).
+4. Tutup total aplikasi, buka lagi — sesi login bertahan? Screenshot.
+5. Bila MASIH lolos ke Chrome, kirim: tab Chrome bertambah berapa +
+   tautan apa yang ditekan — itu bukti jalur mana yang masih bocor.
+   Bila v4 LOLOS, langkah berikut: v5 = isolasi SATU mekanisme (profil
+   bernama AndroidX, dipasang sebelum load, TANPA setDataDirectorySuffix).

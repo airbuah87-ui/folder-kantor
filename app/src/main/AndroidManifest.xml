@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Izin: INTERNET saja (v3 telanjang — tanpa download manager,
+         tanpa file chooser; penangkap crash menulis ke Download via
+         MediaStore yang tidak butuh izin di API 29+). Tanpa analitik,
+         tanpa tracker. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:name=".FolderKantorApp"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.FolderKantor">
+        <!-- NOTE: no android:usesCleartextTraffic (defaults to false = HTTPS only).
+             No FLAG_SECURE anywhere: screenshots are intentionally allowed. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

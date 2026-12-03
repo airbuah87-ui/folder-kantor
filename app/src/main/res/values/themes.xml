@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FolderKantor" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#1B3A2B</item>
+        <item name="colorPrimaryDark">#122A1F</item>
+        <item name="colorAccent">#2E7D5B</item>
+    </style>
+
+    <!-- v3 BARE: tema platform murni, tanpa AppCompat. Dipakai MainActivity
+         v3 (android.app.Activity polos) supaya tidak ada lagi delegate
+         AppCompat di jalur start. Tema v2 (Theme.FolderKantor) dibiarkan
+         utuh untuk dipakai lagi saat fitur dikembalikan satu per satu. -->
+    <style name="Theme.FolderKantor.Bare" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#1B3A2B</item>
+        <item name="android:colorPrimaryDark">#122A1F</item>
+        <item name="android:colorAccent">#2E7D5B</item>
+    </style>
+</resources>

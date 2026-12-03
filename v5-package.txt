@@ -1,0 +1,101 @@
+FOLDER KANTOR PoC v5 — TAB + ISOLASI (0.5.0-poc, versionCode 5)
+APK siap kirim — 3 Des 2026 15:40 WIB
+
+KABAR BAIK DULU: v4 LOLOS di A35. Crash tidak ada, containment beres
+(muse.ai tinggal di dalam aplikasi, tidak bocor ke Chrome). TAPI: tidak
+ada tab sama sekali — aplikasi tampil satu WebView full-screen. v5
+menambahkan tab bar + isolasi profil (satu paket, sepasang).
+
+APK: app/build/outputs/apk/debug/app-debug.apk (2.601.423 byte)
+SHA-256: 3d6111eca8ce6574cc8d4ba792111afc4064310e16a13980bda93613ca6579b9
+Paket: id.magang.folderkantor — install menimpa v4 (keystore debug sama,
+versionCode 5 > 4, jadi update biasa, tidak perlu uninstall).
+
+(a) DIAGNOSIS v5 — CATATAN JUJUR TENTANG BISEKSI v3
+- v3 menghilangkan crash dengan mencabut BEBERAPA hal sekaligus:
+  mekanisme profil + AppCompatActivity + inflate layout XML. Jadi
+  biseksi v3 sebenarnya TERCAMPUR: belum terbukti profilnya yang
+  bersalah.
+- v5 ini justru eksperimen terkontrolnya: v5 menambahkan KEMBALI hanya
+  profilnya saja (tetap Activity polos + WebView dibuat di kode, tanpa
+  inflate layout di jalur utama). Bila v5 bisa dibuka dengan kedua
+  profil, profil terbukti tidak bersalah; bila v5 crash saat dibuka,
+  penangkap crash (masih terpasang) akan menangkap buktinya.
+- Jadi v5 ini BUKAN klaim "profil sudah pasti aman" — ini uji yang
+  membuktikannya. Satu-satunya cara tahu: buka di A35.
+
+(b) DAFTAR PERUBAHAN v5 (dibanding v4) — TAB + ISOLASI, SATU PAKET
+1. Tab bar SELALU terlihat di atas: dua tab bernama persis "Anak
+   Magang" dan "Bang Buzz". Dibangun SECARA PROGRAMATIK di kode
+   (LinearLayout vertikal: bar tab di atas + FrameLayout container di
+   bawah) — tanpa inflate layout XML di jalur utama. Tab aktif tebal +
+   latar teal, yang lain abu-abu. Tap tab = pindah WebView.
+2. Kedua WebView tetap hidup di memori: ditambahkan ke container SEKALI
+   di awal; pindah tab HANYA toggle visibility (VISIBLE/GONE) — tanpa
+   remove/add, tanpa recreate, tanpa reload. Posisi chat bertahan saat
+   pindah tab.
+3. Isolasi per tab, profil bernama AndroidX WebKit 1.12.1: satu profil
+   per tab ("anak-magang", "bang-buzz"). Urutan per tab: WebView dulu
+   (try/catch) -> cek MULTI_PROFILE -> getOrCreateProfile(nama) ->
+   WebViewCompat.setProfile -> cookieManager DARI PROFIL itu -> addView
+   -> configure -> loadUrl. Profil dipasang SEBELUM pemuatan pertama.
+   TANPA setDataDirectorySuffix di mana pun di kode aplikasi (mesin
+   yang membunuh v1/v2 — jangan dihidupkan lagi).
+4. CookieManager KONSISTEN dari profil masing-masing — TIDAK PERNAH
+   CookieManager.getInstance() global (cacat v1).
+5. Gagal pasang profil BUKAN crash dan BUKAN fallback diam-diam: tab
+   itu menampilkan layar error di slotnya ("Isolasi gagal — tab tidak
+   dibuka") + tombol "Coba lagi"; tab satunya tetap jalan normal.
+   Fallback ke WebView standar DILARANG — itu akan mencampur cookie
+   antar tab.
+6. Containment v4 DIPERTAHANKAN di kedua tab: ContainmentClient
+   (shouldOverrideUrlLoading false untuk http/https, kedua overload) +
+   WebChromeClient.onCreateWindow (jendela baru diteruskan ke WebView
+   TAB-NYA SENDIRI). Tidak ada Intent.ACTION_VIEW / Custom Tab.
+7. Kabel v3/v4 DIPERTAHANKAN: FolderKantorApp -> CrashCatcher
+   (penangkap di Application.onCreate, jejak ke Download + layar
+   error), pembuatan WebView dalam try/catch, izin INTERNET saja, tanpa
+   FLAG_SECURE, tanpa clear-data (sesi login persisten).
+8. Tombol kembali: mundur di riwayat WebView tab AKTIF bila bisa, kalau
+   tidak = tutup aplikasi.
+9. BERHENTI DI SINI: v5 HANYA tab + isolasi. Upload/download file
+   BELUM ditambahkan (itu v6, setelah v5 dinyatakan lolos).
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+- Build sukses + terverifikasi statis di mesin ini: aapt2 badging
+  (paket, versionCode 5, 0.5.0-poc, minSdk 26, targetSdk 34, izin
+  INTERNET saja), apksigner verify v2+v3, 1 signer, dexdump
+  (ContainmentClient 19, ProfileStore 77, setProfile 8,
+  getOrCreateProfile 7, onCreateWindow 33, shouldOverrideUrlLoading 12,
+  CrashCatcher 70; superclass MainActivity = android.app.Activity;
+  androidx/webkit ADA — memang diharapkan di v5).
+- Penjelasan jujur soal setDataDirectorySuffix di dex: hitungan mentah
+  6, BUKAN 0 — keenamnya ada di dalam kode library androidx.webkit
+  sendiri (ProcessGlobalConfig dan ApiHelperForP), yaitu definisi
+  method + invoke internal library. 0 (nol) pemanggilan dari kode
+  aplikasi — tidak satu pun invoke berasal dari id/magang/folderkantor.
+  Library membawa nama method itu karena itu API publik library webkit;
+  kode aplikasi tidak pernah memanggilnya. Grep source: 0 di kode
+  (hanya 1 kemunculan di komentar sebagai larangan).
+- TES LIVE BELUM DITES JALAN: emulator SUDAH TERBUKTI tidak bisa boot
+  di VM ini (tanpa KVM/akselerasi perangkat keras) dan tidak ada
+  perangkat adb. JANGAN dianggap tes live lolos — yang lolos baru
+  verifikasi statis di atas. Kepastiannya hanya dari uji di A35.
+
+CARA UJI DI A35 (Bro/Guru) — TES PENERIMAAN v5
+1. Instal APK di atas v4 (update biasa). Buka aplikasi.
+2. Tab bar dua nama ("Anak Magang" dan "Bang Buzz") HARUS terlihat
+   jelas di atas.
+3. Tab 1: login akun Anak Magang. Pindah ke tab 2: login akun Bang
+   Buzz. Keduanya HARUS aktif bersamaan tanpa saling menendang keluar.
+4. Pindah-pindah tab beberapa kali: HARUS tidak ada reload, posisi
+   chat bertahan.
+5. Tutup paksa aplikasi, buka lagi: keduanya HARUS masih login.
+6. Bila v5 CRASH saat dibuka: buka sekali lagi untuk layar diagnostik
+   (screenshot teksnya), ATAU kirim file folder-kantor-crash-*.txt dari
+   folder Download. Itu bukti yang dicari eksperimen ini — jangan
+   ditebak, kirim jejaknya.
+7. Bila ada tab yang menampilkan "Isolasi gagal": screenshot layar
+   error itu + laporkan tab mana — tab satunya tetap dites seperti
+   biasa.
+8. Bila v5 LOLOS, langkah berikut: v6 = handler upload file.

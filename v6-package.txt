@@ -1,0 +1,102 @@
+FOLDER KANTOR PoC v6 — HANDLER UPLOAD + DOWNLOAD (0.6.0-poc, versionCode 7)
+APK siap kirim — 3 Des 2026 16:04 WIB
+
+LAPORAN GURU (3 Des 2026 16:01 WIB, dari dalam aplikasi): "Tidak bisa
+mengunduh dan tidak bisa tap kirim gambar." Ini BUKAN bug di v5.1 —
+handler upload/download memang SENGAJA ditahan untuk v6. Use case awal
+proyek ini: "cari solusi, screenshot, antar file antar kompartemen" —
+v6 adalah fitur itu.
+
+APK: app/build/outputs/apk/debug/app-debug.apk (2.605.519 byte)
+SHA-256: e357865bb68fc05ee8bfece558e9d068a4fd759be827d01b0abd379b16d89573
+Paket: id.magang.folderkantor — install menimpa v5.1 (keystore debug
+sama, versionCode 7 > 6, jadi update biasa, tidak perlu uninstall).
+
+(a) DIAGNOSIS — KENAPA UPLOAD + DOWNLOAD TIDAK JALAN DI v5.1
+- v1 dulu PUNYA kedua handler ini (file chooser GetMultipleContents
+  multi-file + DownloadManager dengan cookie profil + UA diteruskan).
+  Penulisan ulang telanjang v3 MENCABUT keduanya — dan v4/v5/v5.1
+  tidak pernah mengembalikannya (sengaja ditahan: satu fitur besar
+  per build).
+- Akibatnya: tap + / kirim gambar di chat tidak membuka apa-apa
+  (tidak ada onShowFileChooser), dan tap tautan unduhan tidak
+  berbuat apa-apa (tidak ada DownloadListener). Bukan crash, bukan
+  izin — handlernya memang belum ada.
+- Tes sesi v5.1 (tutup -> buka lagi -> masih login) BELUM dilaporkan
+  Guru saat v6 dibangun. v6 dibangun DI ATAS v5.1, jadi tes sesi itu
+  ikut dites pada build v6 (satu build, dua tes).
+
+(b) DAFTAR PERUBAHAN v6 (dibanding v5.1) — SATU FITUR BESAR, SEPASANG
+1. FILE CHOOSER (upload / kirim gambar): WebChromeClient
+   .onShowFileChooser di KEDUA tab. Saat halaman meminta file (tap +
+   / kirim gambar di chat): buka pemilih file sistem via
+   ACTION_GET_CONTENT + EXTRA_ALLOW_MULTIPLE (multi-file seperti v1)
+   -> URI terpilih dikembalikan ke ValueCallback TAB PEMINTA (satu
+   callback aktif yang disimpan, dijawab di onActivityResult).
+   BATAL = array kosong (BUKAN null) supaya halaman tidak menggantung
+   (pelajaran v1). Callback wajib dijawab tepat sekali: permintaan
+   baru membatalkan permintaan lama yang belum terjawab (jawab kosong).
+2. DOWNLOAD HANDLER: WebView.setDownloadListener di KEDUA tab ->
+   DownloadManager.Request ke URL itu, teruskan cookie DARI PROFIL
+   TAB ITU (profile.cookieManager.getCookie) + User-Agent WebView
+   (diteruskan apa adanya — TIDAK diubah), simpan ke folder Download
+   publik, notifikasi selesai standar + toast "Download dimulai".
+   Cookie tidak pernah dicampur antar profil. Tanpa izin baru:
+   DownloadManager menulis ke Download publik tanpa
+   WRITE_EXTERNAL_STORAGE di API 29+.
+3. CATATAN ARSITEKTUR: MainActivity adalah android.app.Activity POLOS
+   (disiplin v3 — tanpa AppCompat/ComponentActivity), jadi
+   registerForActivityResult TIDAK TERSEDIA. Pemilih file memakai API
+   klasik startActivityForResult + onActivityResult (deprecated tapi
+   tetap berfungsi di semua API, termasuk 34). Ini disengaja, bukan
+   kelalaian — mengganti base activity hanya demi launcher modern
+   akan memasukkan variabel baru ke eksperimen crash. Dua kesalahan
+   kompilasi saat build pertama v6 membuktikan keputusan ini penting:
+   (a) registerForActivityResult unresolved di Activity polos;
+   (b) DownloadManager.Request TIDAK punya method addHeader — nama
+   benarnya addRequestHeader (dua titik diperbaiki).
+4. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil (profil
+   sebelum load) + containment v4 (kedua tab) + penangkap crash
+   (FolderKantorApp -> CrashCatcher) + flush cookie v5.1 (onPause +
+   onPageFinished per profil) + Activity polos + izin INTERNET saja
+   (TIDAK ADA izin baru) + tanpa FLAG_SECURE + tanpa clear-data +
+   tanpa setDataDirectorySuffix + tanpa CookieManager.getInstance()
+   global.
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+- Build sukses + terverifikasi statis di mesin ini: aapt2 badging
+  (paket, versionCode 7, 0.6.0-poc, minSdk 26, targetSdk 34, izin
+  INTERNET saja), apksigner verify v2+v3, 1 signer, dexdump
+  (onShowFileChooser 2, setDownloadListener 1, DownloadManager 11,
+  addRequestHeader 2, flush 42; setDataDirectorySuffix hitungan
+  mentah 6 — keenamnya di dalam library androidx.webkit sendiri,
+  0 pemanggilan dari kode aplikasi, sama seperti v5), grep source
+  (ACTION_VIEW / CustomTab = 0 di kode; CookieManager.getInstance =
+  0 di kode; clear-data = 0 di kode; setDataDirectorySuffix = 0 di
+  kode). Manifest: INTERNET saja, tanpa izin baru. Tidak ada
+  kredensial di proyek.
+- TES LIVE BELUM DITES JALAN: emulator SUDAH TERBUKTI tidak bisa boot
+  di VM ini (tanpa KVM/akselerasi perangkat keras) dan tidak ada
+  perangkat adb. JANGAN dianggap tes live lolos — yang lolos baru
+  verifikasi statis di atas. Kepastiannya hanya dari uji di A35.
+
+CARA UJI DI A35 (Bro/Guru) — TES PENERIMAAN v6
+1. Instal APK di atas v5.1 (update biasa). Buka aplikasi.
+2. UPLOAD — tab Anak Magang: di chat, tap + / kirim gambar -> pemilih
+   file HARUS terbuka -> pilih satu gambar -> gambar HARUS terkirim
+   di chat. Ulangi di tab Bang Buzz.
+3. DOWNLOAD — di chat, tap tautan / file yang bisa diunduh -> toast
+   "Download dimulai" HARUS muncul -> buka File -> Download: file
+   HARUS ada. Ulangi di tab Bang Buzz.
+4. BATAL — buka pemilih file lalu batal (tombol kembali): chat TIDAK
+   BOLEH menggantung (tetap bisa kirim pesan).
+5. SESI v5.1 (ikut dites di build ini): login kedua tab -> tutup
+   aplikasi (swipe dari recents) -> buka lagi: keduanya HARUS masih
+   login. Lalu tutup paksa dari Settings -> buka lagi: keduanya HARUS
+   masih login.
+6. Pindah-pindah tab: HARUS tidak ada reload, posisi chat bertahan.
+7. Bila ada yang GAGAL: laporkan apa adanya (tab mana, langkah mana,
+   pesan/toast apa yang muncul) — itu bukti jalur mana yang masih
+   bocor. Bila v6 LOLOS penuh, langkah berikut: repo GitHub baru
+   untuk source (cangkang 2 tab sudah jadi di v5; repo menyusul
+   setelah PoC lolos).
