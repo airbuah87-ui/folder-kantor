@@ -72,7 +72,7 @@ LINK_ARGS=(
   --manifest "$OUT/AndroidManifest.xml"
   -I "$ANDROID_JAR"
   --min-sdk-version 26 --target-sdk-version 34
-  --version-code 7 --version-name 0.6.0-poc
+  --version-code 11 --version-name 0.6.4-poc
   --java "$OUT/gen"
   --auto-add-overlay
 )

@@ -6,10 +6,37 @@ punya profil bernama AndroidX WebKit sendiri (cookie & storage terpisah
 total), keduanya tetap hidup di memori sehingga pindah tab tidak reload
 dan tidak menghilangkan posisi chat.
 
-Status: **v6 — 0.6.0-poc (LOLOS PENUH di HP, 3 Des 2026)**. Tab bar +
-isolasi profil + containment (muse.ai tinggal di dalam aplikasi, tidak
-bocor ke Chrome) + upload/download file + sesi login persisten setelah
-tutup / tutup paksa. Riwayat lengkap v1–v6 di `POC-REPORT.md`.
+Status: **v6.4 — 0.6.4-poc (build jadi, tes live di HP menunggu, 3 Des 2026)**.
+v6 lolos tab + isolasi + login bersamaan + sesi + upload di HP, TAPI
+unduhan file dari chat GAGAL di tes live 3 Des 17:37 WIB (tap file .zip
+-> tidak ada reaksi sama sekali). v6.1 menambahkan dukungan unduhan
+blob: via jembatan JS + log diagnosis unduhan
+(`folder-kantor-download-log.txt` di Download) — tes live v6.1
+3 Des 18:00 WIB: jalur blob: BERJALAN tapi fetch gagal
+("fetch blob gagal: TypeError: Failed to fetch" — halaman hampir
+pasti mencabut blob: URL sebelum fetch kami jalan). v6.2 menambahkan
+hook URL.createObjectURL/revokeObjectURL (registry
+`window.__fkBlobs` + tunda revoke 60 detik) supaya blob tertahan
+sampai sempat diunduh. v6.3 memperbaiki salin teks: laporan Guru
+3 Des 18:07 WIB ("teks tidak bisa di copi") diperjelas 18:10 WIB
+("Menu muncul, tapi Salin tidak jalan" — seleksi BERJALAN, yang macet
+langkah SALIN) — v6.3 menambah jembatan clipboard native
+(`FolderKantorCopy` -> ClipboardManager) + capture-phase copy handler
++ polyfill `navigator.clipboard.writeText`, plus injeksi CSS
+`user-select:text` (audit kode: aplikasi tidak mematikan seleksi di
+mana pun). v6.4 memperbaiki nama file unduhan: insiden 3 Des 18:21 WIB
+(tap APK hasil unduhan di chat -> dialog "Cari di Play Store?" —
+file yang dikirim bernama bersih `folder-kantor-v63.apk`, jadi bukan
+tabrakan nama) — penyebabnya nama hasil unduhan di dalam aplikasi
+kehilangan ekstensi .apk (unduhan blob: tanpa Content-Disposition:
+tebakan nama hanya UUID tanpa ekstensi, mime generik memberi .bin).
+v6.4 menambah satu helper sanitasi nama (`DownloadLog.resolveFileName`
++ `uniqueDisplayName`) untuk semua jalur unduhan: nama dari atribut
+`download` anchor (khusus blob:) -> Content-Disposition -> segmen URL
+-> ekstensi dari mime (apk/pdf/zip/jpg/png/txt) -> perbaiki
+"nama.apk (1)" -> "nama.apk", duplikat bernomor sebelum ekstensi
+("nama (1).apk") -> nama akhir dicatat "SAVE AS <nama>" di log.
+Riwayat lengkap v1–v6.4 di `POC-REPORT.md`.
 
 ## Build
 

@@ -1,0 +1,145 @@
+PAKET v6.4 — FOLDER KANTOR: unduhan dari dalam aplikasi harus menyimpan NAMA FILE yang benar
+================================================================================
+APK: folder-kantor-v64.apk
+Versi: 0.6.4-poc (versionCode 11) — 2.613.711 byte
+SHA-256: 2af28fd66332cb4e07860ab82a8b1e9adc0dcc4c11cd099345552b6bf490bffc
+Nama file berakhiran .apk tanpa " (1)" — instal file ini langsung.
+
+(a) DIAGNOSIS — insiden yang dilaporkan + temuan jalur di kode
+---------------------------------------------------------------
+- Insiden Guru 3 Des 2026 18:21 WIB (dari dalam aplikasi): tap file
+  APK hasil unduhan di chat -> dialog "Cari di Play Store? Anda tidak
+  memiliki aplikasi yang dapat membuka jenis file ini" — SAMA seperti
+  insiden 17:53 WIB (file `app-debug.apk (1)`). Bedanya: kali ini file
+  yang dikirim bernama bersih `folder-kantor-v63.apk`, jadi penyebabnya
+  BUKAN tabrakan nama — melainkan nama file hasil unduhan DI DALAM
+  aplikasi yang kemungkinan kehilangan ekstensi .apk (unduhan lewat
+  blob: URL tanpa Content-Disposition membuat tebakan nama file tidak
+  mengandung ekstensi yang benar).
+- TEMUAN JALUR NAMA (dari kode, bukan tebakan):
+  (a) http/https (DownloadManager): guessFileName dari URL/CD/mime —
+  cukup baik bila CD ada atau path URL berakhiran nama file; rawan
+  bila path URL berupa hash/UUID tanpa ekstensi + mime generik.
+  (b) blob: (JS bridge -> saveBase64 -> DownloadLog.saveFile): PALING
+  RAWAN. guessFileName("blob:https://muse.ai/<uuid>", null, mime)
+  menghasilkan UUID telanjang; mime application/vnd.android.package-
+  archive -> "<uuid>.apk" (installer bisa dibuka, nama salah), mime
+  null / application/octet-stream -> "<uuid>.bin" atau tanpa ekstensi
+  (Android tidak mengenalinya sebagai APK -> dialog Play Store).
+  saveFile lama TIDAK menyentuh nama sama sekali (hanya ifBlank ->
+  "download.bin"). Satu-satunya sumber nama ASLI di jalur blob:
+  atribut `download` pada anchor yang diklik halaman.
+  (c) data: (saveDataUrl): guessFileName pada URL data: tidak bisa
+  diandalkan (segmen terakhir bisa berupa potongan payload).
+
+(b) PERUBAHAN v6.4 (di atas v6.3, tanpa sentuh yang lain)
+---------------------------------------------------------
+1. HELPER SATU TEMPAT — `DownloadLog.resolveFileName` (dipakai SEMUA
+   jalur unduhan: http/https, blob:, data:):
+   (a) utamakan nama dari atribut download anchor (khusus blob: —
+   ditangkap listener klik, lihat poin 3), lalu Content-Disposition
+   (filename= quoted/unquoted + RFC 5987 filename*=UTF-8''...),
+   (b) segmen terakhir path URL (tanpa query/fragment, URL-decode),
+   lalu tebakan guessFileName; (c) ekstensi dicocokkan dengan mime
+   (apk/pdf/zip/jpg/png/gif/webp/txt/csv/html/json/mp4/mp3/doc/docx/
+   xls/xlsx): tanpa ekstensi -> tambahkan dari mime bila diketahui;
+   ekstensi generik (.bin/.dat/.tmp) + mime spesifik -> ganti;
+   ekstensi dikenal tapi beda dengan mime spesifik -> mime menang
+   (alias jpeg==jpg, htm==html dikecualikan); mime generik
+   (octet-stream/kosong/null) TIDAK PERNAH mengubah ekstensi yang
+   sudah ada; mime tidak dikenal DAN tanpa ekstensi -> nama dibiarkan
+   apa adanya (jangan menebak ekstensi); (d) perbaiki akhiran duplikat
+   SETELAH ekstensi ("nama.apk (1)" / "nama.apk (1) (2)" ->
+   "nama.apk"; " (N)" SEBELUM ekstensi adalah penomoran SAH — jangan
+   dihapus; tanpa ekstensi, "Laporan (1)" -> "Laporan"); (e) hapus
+   karakter tak aman untuk nama file (/ \ : * ? " < > | + kontrol).
+2. ANTI-DUPLIKAT — `DownloadLog.uniqueDisplayName`: bila nama sudah
+   ada di folder Download, beri nomor SEBELUM ekstensi
+   ("nama (1).apk", "nama (2).apk") — JANGAN PERNAH sesudah ekstensi
+   ("nama.apk (1)" = ekstensi rusak, insiden 17:53 WIB). Pengecekan
+   lewat MediaStore (API 29+; tanpa izin penyimpanan, query hanya
+   melihat file yang dibuat aplikasi ini sendiri — itu justru set
+   yang bisa bertabrakan dengan unduhan aplikasi ini).
+3. PENCATAT NAMA ANCHOR (khusus blob:) — `installBlobHook` kini juga
+   memasang listener klik (capture phase, sekali per dokumen) yang
+   mencatat atribut `download` dari anchor yang diklik (fallback:
+   teks anchor, dipotong 200 karakter) ke `window.__fkDlName` +
+   `window.__fkDlTime`. Listener hanya MEMBACA atribut — tanpa
+   preventDefault / stopPropagation. `downloadBlobViaJs` menanyakan
+   nama itu DULU (segar < 60 detik, dikonsumsi sekali; basi/kosong =
+   pakai tebakan guessFileName), lalu tetap lewat resolveFileName
+   sebelum dipakai; bila berbeda dari tebakan awal, dicatat ke log
+   ("BLOB NAME ...").
+4. CHOKE POINT AKHIR — `DownloadLog.saveFile` kini menerapkan
+   resolveFileName + uniqueDisplayName sebelum menulis, dan mencatat
+   nama AKHIR sebagai baris "SAVE AS <nama>" di log (nama saja,
+   JANGAN isi file). Jalur http/https di `startDownload` juga memakai
+   helper yang sama + uniqueDisplayName sebelum enqueue (baris
+   "SAVE AS" + toast memakai nama akhir).
+5. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil +
+   containment v4 + penangkap crash + flush cookie v5.1 + hook blob
+   v6.2 + jembatan salin v6.3 (CopyBridge + installSelectionFix —
+   TIDAK disentuh; tes salin di A35 masih menunggu) + file chooser
+   v6 + Activity polos + izin INTERNET saja (TIDAK ADA izin baru) +
+   tanpa FLAG_SECURE + tanpa clear-data + tanpa setDataDirectorySuffix
+   + tanpa CookieManager.getInstance() global.
+6. Catatan build: versi dinaikkan di `app/build.gradle.kts` DAN di
+   `build-manual.sh` (aapt2 link meng-hardcode versi; build pertama
+   v6.4 sempat menghasilkan APK berlabel 0.6.3-poc karena skrip belum
+   diperbarui — tertangkap dari badging sebelum dikirim, diperbaiki,
+   build ulang; APK 0.6.3-poc itu tidak pernah dikirim ke Guru).
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+------------------------------------------------------
+- build-manual.sh exit 0; aapt2 badging: versionCode 11,
+  0.6.4-poc, izin HANYA INTERNET; apksigner v2+v3 lolos, 1 signer.
+- Dex: resolveFileName + uniqueDisplayName + __fkDlName +
+  CopyBridge + installBlobHook + installSelectionFix + "SAVE AS" +
+  "BLOB NAME" ada; setDataDirectorySuffix hanya di library
+  androidx.webkit (0 dari kode aplikasi). Sintaks JS injeksi lolos
+  node --check (hook blob + pencatat nama 1.050 karakter; probe nama
+  187 karakter).
+- Logika resolveFileName diuji 13 kasus: nama apk utuh, UUID + mime
+  apk -> "<uuid>.apk", "app-debug.apk (1)" -> "app-debug.apk",
+  "file.bin" + pdf -> "file.pdf", "photo.jpg" + png -> "photo.png",
+  "photo.jpeg" + jpeg -> tetap, "my file (1).apk" -> tetap,
+  "Laporan (1)" + pdf -> "Laporan.pdf", "download" + pdf ->
+  "download.pdf" — SEMUA LOLOS.
+- Grep source: clear-data 0, CookieManager.getInstance 0,
+  setDataDirectorySuffix 0 di kode. Manifest: INTERNET saja, tanpa
+  izin baru. Tanpa kredensial di proyek.
+- TIDAK ADA tes live: emulator tidak bisa boot di mesin ini
+  (tanpa KVM), tidak ada perangkat adb. JANGAN anggap lolos —
+  yang lolos hanya verifikasi statis di atas.
+
+CARA UJI DI A35 (langkah demi langkah):
+1. Instal folder-kantor-v64.apk (timpa versi lama — keystore debug
+   sama, jadi menimpa tanpa uninstall). Cek Pengaturan -> Versi:
+   HARUS 0.6.4-poc.
+2. TES UNDUH APK — dari DALAM aplikasi (tab Anak Magang): di chat,
+   tap file APK v6.4 (atau kirim file APK ini ke chat lalu tap) ->
+   toast "File tersimpan di Download" -> buka File -> Download: file
+   HARUS bernama folder-kantor-v64.apk -> tap file itu -> HARUS masuk
+   installer (bukan dialog "Cari di Play Store?").
+3. TES UNDUH PDF — tap file PDF tes di chat -> file HARUS bernama
+   *.pdf dan bisa dibuka (bukan tanpa ekstensi / .bin).
+4. Cek log: buka file folder-kantor-download-log.txt di folder
+   Download — HARUS ada baris "SAVE AS folder-kantor-v64.apk"
+   (nama akhir yang benar-benar tersimpan) + baris "BLOB NAME ..."
+   (nama dari anchor). Bila yang muncul "SAVE AS <uuid>.apk" tanpa
+   "BLOB NAME" = hook nama tidak menangkap anchor-nya; bila
+   "SAVE AS <uuid>" tanpa ekstensi = anchor tidak ada DAN mime
+   generik (batas yang diketahui) — laporkan itu + kirim file log.
+5. REGRESI (jangan sampai v6.4 merusak yang sudah jalan):
+   - Salin teks v6.3: tekan lama teks pesan -> menu -> Salin ->
+     tempel di aplikasi lain -> teks HARUS sampai utuh (kedua tab).
+   - Upload: tap + / kirim gambar di chat -> pemilih file muncul,
+     gambar terkirim.
+   - Sesi: tutup aplikasi (swipe dari recent) -> buka lagi -> kedua
+     tab HARUS tetap login (tanpa login ulang).
+   - Pindah tab: tap tab lain lalu kembali -> chat TIDAK reload,
+     posisi tidak hilang.
+6. Bila v6.4 LOLOS penuh, langkah berikut: dorong perubahan v6.1 +
+   v6.2 + v6.3 + v6.4 ke repo GitHub folder-kantor (repo dibuat di
+   v6, HEAD ac2b218 — keempat versi belum masuk repo) dan nyatakan
+   PoC selesai.

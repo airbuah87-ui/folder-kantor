@@ -1,0 +1,111 @@
+PAKET v6.3 — FOLDER KANTOR: teks di chat harus bisa dicopi (perbaiki jalur salin)
+================================================================================
+APK: folder-kantor-v63.apk
+Versi: 0.6.3-poc (versionCode 10) — 2.609.615 byte
+SHA-256: 83fb9cf99d734069b3281390b316728d442f4bb14eb3894d1d6821a6747b28ad
+Nama file berakhiran .apk tanpa " (1)" — instal file ini langsung.
+
+(a) DIAGNOSIS — gejala yang dilaporkan (bukan tebakan)
+------------------------------------------------------
+- Laporan Guru 3 Des 2026 18:07 WIB (dari dalam aplikasi): "teks
+  tidak bisa di copi, langsung harus lewat screen hp" — teks di
+  dalam aplikasi tidak bisa disalin, Guru harus lewat layar HP
+  langsung (screenshot) untuk mengambil teks.
+- DIPERJELAS Guru 18:10 WIB (tap opsi): "Menu muncul, tapi Salin
+  tidak jalan." — SELEKSI teks BERJALAN (teks terseleksi, menu aksi
+  muncul); yang MACET adalah langkah SALIN-nya. Ini BUKAN seleksi
+  mati — perbaikan v6.3 menyasar JALUR SALIN, bukan (hanya) memaksa
+  seleksi.
+- AUDIT KODE (MainActivity.kt dibaca utuh 1.231 baris + grep):
+  aplikasi TIDAK mematikan seleksi di mana pun — tanpa
+  OnLongClickListener, tanpa isLongClickable=false, tanpa
+  setOnTouchListener, tanpa FLAG_SECURE, tanpa pemblokir context
+  menu. Long-press WebView masih perilaku bawaan. Jadi kode aplikasi
+  BERSIH — bukan tersangka.
+- Tersangka paling mungkin (sisi halaman, muse.ai web UI):
+  (1) handler 'copy' halaman memanggil preventDefault sehingga
+  salinan sistem dibatalkan; (2) tombol Salin halaman memakai
+  navigator.clipboard.writeText yang gagal diam-diam di WebView;
+  (3) halaman mematikan seleksi lewat CSS user-select:none (tetap
+  diperbaiki sebagai pertahanan). v6.3 memperbaiki ketiganya tanpa
+  menebak mana yang tepat — log mencatat mana yang jalan.
+
+(b) PERUBAHAN v6.3 (di atas v6.2, tanpa sentuh yang lain)
+---------------------------------------------------------
+1. JEMBATAN CLIPBOARD NATIVE (baru): @JavascriptInterface
+   "FolderKantorCopy" (kelas CopyBridge, satu per tab, dipasang
+   SEBELUM loadUrl — pola yang sama seperti jembatan blob v6.1).
+   copy(text) menulis langsung ke ClipboardManager.setPrimaryClip —
+   jalur salin yang TIDAK bergantung pada halaman. Isi teks TIDAK
+   PERNAH masuk log (hanya jumlah karakter: "COPY OK chars=N").
+   Salin gagal = log saja, bukan crash, bukan toast.
+2. CAPTURE-PHASE COPY HANDLER (baru): document.addEventListener
+   ('copy', ..., true) — jalan SEBELUM handler halaman; membaca
+   window.getSelection().toString() dan mengirimnya ke jembatan
+   native; lalu stopImmediatePropagation supaya handler halaman
+   tidak sempat preventDefault (salinan sistem + salinan jembatan
+   menulis teks yang sama). Bila seleksi kosong, tidak lakukan
+   apa-apa.
+3. POLYFILL navigator.clipboard.writeText (upaya terbaik): alihkan
+   Clipboard.prototype.writeText — lalu navigator.clipboard.writeText
+   (bila bisa ditimpa) — ke jembatan native dengan Promise.resolve().
+   Bila tidak bisa ditimpa, dicatat ke log dan lanjut (bukan crash,
+   bukan toast).
+4. TETAP — INJEKSI CSS + SELEKSI: <style> paksa
+   * { -webkit-user-select:text !important; user-select:text
+   !important; -webkit-touch-callout:default !important; } +
+   document.onselectstart = return true + oncontextmenu dibiarkan
+   default (JANGAN memblokir context menu) + listener capture-phase
+   untuk 'selectstart'. Dipasang tiap page finish per tab (pola hook
+   blob v6.2), idempotent, hasil dicatat SATU baris ke log
+   ("SEL OK" / "SEL POLYFILL clipboard tidak bisa ditimpa" /
+   "SEL GAGAL ...").
+5. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil +
+   containment v4 + penangkap crash + flush cookie v5.1 + hook blob
+   v6.2 + log unduhan v6.1 + file chooser v6 + Activity polos +
+   izin INTERNET saja (TIDAK ADA izin baru) + tanpa FLAG_SECURE +
+   tanpa clear-data + tanpa setDataDirectorySuffix + tanpa
+   CookieManager.getInstance() global.
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+------------------------------------------------------
+- build-manual.sh exit 0; aapt2 badging: versionCode 10,
+  0.6.3-poc, izin HANYA INTERNET; apksigner v2+v3 lolos, 1 signer.
+- Dex: installSelectionFix + CopyBridge + installBlobHook +
+  FolderKantorCopy + __fkSelInstalled + "SEL OK" + "COPY OK" ada;
+  setDataDirectorySuffix hanya di library androidx.webkit
+  (0 dari kode aplikasi). Sintaks JS injeksi lolos node --check.
+  Grep source: clear-data 0, CookieManager.getInstance 0,
+  setDataDirectorySuffix 0 di kode. Tanpa kredensial di proyek.
+- TIDAK ADA tes live: emulator tidak bisa boot di mesin ini
+  (tanpa KVM), tidak ada perangkat adb. JANGAN anggap lolos —
+  yang lolos hanya verifikasi statis di atas.
+
+CARA UJI DI A35 (langkah demi langkah):
+1. Instal folder-kantor-v63.apk (timpa versi lama — keystore debug
+   sama, jadi menimpa tanpa uninstall). Cek Pengaturan -> Versi:
+   HARUS 0.6.3-poc.
+2. TES SALIN — tab Anak Magang: tekan lama teks pesan di chat ->
+   teks terseleksi + menu muncul -> tap Salin -> buka aplikasi lain
+   (mis. chat Bro) -> tempel -> teks HARUS sampai utuh.
+3. Ulangi langkah 2 di tab Bang Buzz.
+4. Cek log: buka file folder-kantor-download-log.txt di folder
+   Download — HARUS ada baris "SEL OK" (injeksi hidup) dan
+   "COPY OK chars=..." (jembatan menyalin; isi teks tidak ada di
+   log). Bila ada baris "SEL POLYFILL clipboard tidak bisa
+   ditimpa", tombol Salin halaman tetap pakai API bawaan — tes
+   tempel langkah 2/3 yang menentukan apakah itu cukup.
+5. REGRESI (jangan sampai v6.3 merusak yang sudah jalan):
+   - Unduhan blob v6.2 (BELUM PERNAH dites live): tap file PDF tes
+     di chat -> toast "File tersimpan di Download" + file ada di
+     Download + log berisi HOOK OK + BLOB REGISTRY HIT + BLOB OK.
+   - Upload: tap + / kirim gambar di chat -> pemilih file muncul,
+     gambar terkirim.
+   - Sesi: tutup aplikasi (swipe dari recent) -> buka lagi -> kedua
+     tab HARUS tetap login (tanpa login ulang).
+   - Pindah tab: tap tab lain lalu kembali -> chat TIDAK reload,
+     posisi tidak hilang.
+6. Bila Salin MASIH gagal: laporkan apa yang terjadi (menu muncul?
+   ada toast? tempel menghasilkan apa?) + kirim file
+   folder-kantor-download-log.txt — isi log menunjukkan di mana
+   jalur salin berhenti.

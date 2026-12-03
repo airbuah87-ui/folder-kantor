@@ -1058,3 +1058,692 @@ v5.1 bertahan), langkah berikut sesuai urutan awal: buat repo GitHub
 baru untuk source (cangkang 2 tab sudah jadi di v5; repo menyusul
 setelah PoC lolos penuh). Tidak ada fitur baru yang ditambahkan di
 v6 di luar upload + download.
+
+## 29. v6.1 — Dukungan unduhan blob: + log diagnosis (0.6.1-poc, versionCode 8)
+
+Laporan dari HP Guru (3 Des 2026 17:37 WIB, dari dalam aplikasi):
+tap file .zip tes (`tes-download-folder-kantor.zip`, dikirim Anak
+Magang di chat tab Anak Magang) -> TIDAK ADA reaksi sama sekali
+(tidak ada toast "Download dimulai", tidak ada notifikasi, tidak ada
+file di Download). Koreksi terhadap klaim "v6 LOLOS PENUH" (17:36
+WIB): yang lolos di A35 adalah tab, login bersamaan, sesi, upload,
+dan pindah tab — unduhan file dari chat BELUM pernah lolos. Status
+v6 yang benar: lolos sebagian, unduhan gagal.
+
+### Diagnosis — dua kemungkinan yang tidak bisa dibedakan di v6
+startDownload v6 memanggil `dm.enqueue(request)` DULU baru toast
+"Download dimulai" — jadi bila DownloadListener terpanggil, toast
+"Download dimulai" ATAU "Download gagal" PASTI muncul. Tidak ada
+toast apa pun berarti salah satu dari:
+1. Listener TIDAK terpanggil — tap membuka preview in-page (halaman
+   chat menampilkan lampiran, bukan memicu unduhan), atau
+2. Listener terpanggil dengan URL `blob:` (aplikasi chat modern
+   menyajikan lampiran sebagai blob: URL) — DownloadManager hanya
+   menerima http/https; `enqueue` dengan skema blob: melempar
+   IllegalArgumentException... TAPI itu pun seharusnya menampilkan
+   toast "Download gagal" dari catch v6, karena enqueue ada di dalam
+   try. Tidak ada toast sama sekali membuat kemungkinan (1) lebih
+   besar — namun (2) tetap mungkin bila exception terjadi di luar
+   jalur itu (mis. listener tidak pernah dipanggil karena WebView
+   menganggap tautan itu navigasi biasa, bukan unduhan).
+v6 tidak menulis bukti apa pun, jadi ini tetap dugaan. v6.1 menutup
+celah bukti itu, BUKAN dengan menebak: log diagnosis mencatat
+SETIAP percobaan unduh, dan dukungan blob: ditambahkan karena tombol
+unduh di dalam preview pun hampir pasti menghasilkan unduhan blob:.
+
+### Perubahan v6.1 (dibanding v6) — SATU PASANG: blob: + log
+1. LOG DIAGNOSIS UNDUHAN (file baru `DownloadLog.kt`): setiap
+   percobaan unduh yang sampai ke DownloadListener dicatat SATU
+   BARIS ke `folder-kantor-download-log.txt` di folder Download
+   publik (MediaStore, pola sama seperti crash log — tanpa izin
+   baru; cadangan append di getExternalFilesDir). Isi tiap baris:
+   waktu, nomor tab, skema URL (http/https/blob/data), host (bila
+   http/https), nama file, mime, ada/tidak contentDisposition, dan
+   hasil (ENQUEUE OK + id DownloadManager, ENQUEUE GAGAL + nama
+   exception, BLOB/DATA OK + ukuran byte + jalur, BLOB/DATA GAGAL +
+   alasan singkat). TIDAK PERNAH URL lengkap (bisa mengandung token
+   sesi), TIDAK PERNAH cookie, TIDAK PERNAH isi file. Log ditulis
+   SEBELUM percobaan unduh dijalankan, supaya kegagalan apa pun tetap
+   tercatat. Bila log KOSONG setelah tap file di chat = bukti
+   listener tidak terpanggil (tap membuka preview, bukan unduhan).
+2. DUKUNGAN BLOB: (file baru `DownloadLog.kt` + jembatan
+   `BlobBridge` di MainActivity.kt): bila DownloadListener menerima
+   URL `blob:`, JANGAN teruskan ke DownloadManager (pasti gagal).
+   Ambil isinya lewat JavaScript di konteks halaman tab itu:
+   `evaluateJavascript` menjalankan `fetch(blobUrl)` -> blob ->
+   `FileReader.readAsDataURL` -> base64 dikirim ke
+   `@JavascriptInterface FolderKantorBlob.saveBase64(base64,
+   fileName, mimeType)` (satu instance per tab, dipasang di setupTab
+   SEBELUM loadUrl) -> decode base64 -> tulis byte ke folder
+   Download publik via MediaStore (`DownloadLog.saveFile`, tanpa
+   izin baru; API 26-28 fallback ke penyimpanan privat aplikasi
+   dengan jalur jujur di toast/log). Toast sukses: "File tersimpan
+   di Download: <nama>"; gagal: "Download gagal: <alasan>".
+   fetch gagal (blob sudah dicabut / beda origin / CSP memblokir)
+   -> `FolderKantorBlob.saveError(alasan)` mencatat ke log + toast.
+   Alasan gagal dipotong 120 karakter supaya log tetap bersih.
+   Metode @JavascriptInterface berjalan di thread jembatan JS
+   (BUKAN main): tulis file + log langsung di thread itu, Toast
+   WAJIB lewat `toastOnMain` (post ke main looper).
+3. DUKUNGAN DATA: (di-decode langsung di Kotlin, `saveDataUrl`):
+   URL `data:<mime>;base64,...` isinya sudah lengkap di URL itu
+   sendiri — tidak perlu JS dan tidak perlu jaringan. Bukan base64
+   = URL-decode biasa. Disimpan via `DownloadLog.saveFile` yang
+   sama, dengan log + toast yang sama.
+4. JALUR HTTP/HTTPS TIDAK BERUBAH: DownloadManager + cookie profil
+   tab itu + User-Agent WebView + toast "Download dimulai", hanya
+   ditambah log ENQUEUE OK (dengan id) / ENQUEUE GAGAL (nama
+   exception).
+5. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil (profil
+   sebelum load) + containment v4 (kedua tab) + penangkap crash
+   (FolderKantorApp -> CrashCatcher) + flush cookie v5.1 (onPause +
+   onPageFinished per profil) + Activity polos + izin INTERNET saja
+   (TIDAK ADA izin baru) + tanpa FLAG_SECURE + tanpa clear-data +
+   tanpa setDataDirectorySuffix + tanpa CookieManager.getInstance()
+   global + file chooser v6 + DownloadListener http/https v6.
+
+### Verifikasi statis v6.1 — semua lolos
+- `build-manual.sh` exit 0; APK 2.609.615 byte, SHA-256
+  `efe3d66576929973a00299fe381c1e58774157f72ce5d931e4278261c6f81157`
+  (kedua salinan — manual-build + app/build/outputs — identik).
+- aapt2 badging: paket `id.magang.folderkantor`, versionCode 8,
+  versionName `0.6.1-poc`, minSdk 26, targetSdk 34, izin HANYA
+  INTERNET.
+- apksigner verify: v2+v3 lolos, 1 signer.
+- dexdump: `addJavascriptInterface` 1, `evaluateJavascript` 2,
+  `saveBase64` 3, `saveError` 4, `FolderKantorBlob` 3, kelas
+  `DownloadLog` + `MainActivity$BlobBridge` ada (metode `saveFile`,
+  `findLogUri` terverifikasi); `setDataDirectorySuffix` hitungan
+  mentah 6 — keenamnya di dalam library androidx.webkit sendiri,
+  0 (nol) pemanggilan dari kode aplikasi (`id/magang/folderkantor`).
+  Sama seperti v5/v6.
+- Grep source: clear-data = 0 di kode (1 kemunculan di KDoc v5.1
+  sebagai daftar larangan); `CookieManager.getInstance` = 0 di kode
+  (hanya KDoc sebagai larangan); `setDataDirectorySuffix` = 0 di
+  kode (1 kemunculan di KDoc sebagai larangan). Manifest: INTERNET
+  saja, tanpa izin baru.
+- Urutan kode terverifikasi (baca MainActivity.kt utuh setelah edit):
+  `addJavascriptInterface(BlobBridge(index), "FolderKantorBlob")`
+  di `setupTab` SEBELUM loadUrl; `setDownloadListener` tetap di
+  setupTab; `startDownload` mencatat log LISTENER dulu, lalu
+  bercabang blob: -> `downloadBlobViaJs`, data: -> `saveDataUrl`,
+  http/https -> DownloadManager + log ENQUEUE OK/GAGAL.
+- Tidak ada kredensial di proyek (grep apiKey/claim/wallet/email
+  Guru/DID Synmerco = 0).
+- README.md diperbarui: status v6.1 (jujur — v6 lolos sebagian,
+  unduhan gagal di tes live).
+
+## 30. Tes penerimaan v6.1 — HASIL JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+
+Tes penerimaan yang diminta **TIDAK BISA dijalankan di mesin ini**:
+emulator SUDAH TERBUKTI tidak bisa boot di VM ini (tanpa
+KVM/akselerasi perangkat keras), tidak ada perangkat adb, dan
+muse.ai tidak bisa dijangkau dari VM (proxy 403). **JANGAN dianggap
+tes live lolos** — yang lolos adalah verifikasi STATIS di atas
+(jembatan JS terpasang di kedua tab, log tercatat di setiap jalur,
+blob:/data: tidak lagi diteruskan ke DownloadManager, tidak ada izin
+baru, tidak ada clear-data).
+
+Tes live menjadi langkah uji A35 (lihat `v6-1-package.txt`). Yang
+paling penting dari tes ini BUKAN hanya "file sampai atau tidak",
+melainkan ISI LOG: bila file gagal, log menunjukkan skema/host/mime
+dan titik gagalnya — itulah bukti untuk patch berikutnya. Bila log
+KOSONG setelah tap file di chat, itu bukti listener tidak terpanggil
+(tap membuka preview) — dan patch berikutnya harus menangani jalur
+preview, bukan blob:.
+
+## 31. Di mana v6.1 berhenti (pernyataan eksplisit)
+
+**v6.1 berhenti di dukungan unduhan blob: + log diagnosis.**
+Setelah v6.1 lolos penuh di A35 (file dari chat sampai ke Download
+di kedua tab + log membuktikan jalurnya), langkah berikut sesuai
+urutan awal: dorong perubahan v6.1 ke repo GitHub folder-kantor
+(repo dibuat di v6, HEAD ac2b218 — v6.1 belum masuk repo) dan
+nyatakan PoC selesai. Tidak ada fitur baru yang ditambahkan di
+v6.1 di luar blob:/data: + log.
+
+## 32. v6.2 — Hook blob: tahan revoke (0.6.2-poc, versionCode 9)
+
+Bukti live dari HP Guru (3 Des 2026 18:00 WIB, v6.1 TERPASANG —
+Guru konfirmasi "uda 6.1"): tap PDF tes ke-2
+(`tes-download-v61b.pdf`, dikirim Anak Magang di chat tab Anak
+Magang) -> toast "Download gagal: fetch blob gagal: TypeError:
+Failed to fetch". Artinya jalur blob: v6.1 BERJALAN (listener
+terpanggil, blob: dikenali, fetch dieksekusi) — tapi fetch GAGAL.
+Ini kemajuan dibanding v6 (tidak ada reaksi sama sekali) dan v6
+di 17:47 WIB (IllegalArgumentException dari DownloadManager):
+untuk pertama kalinya unduhan mencapai jembatan JS dan gagal di
+sana, dengan alasan yang tercatat.
+
+### Diagnosis — revoke sinkron mencabut blob sebelum fetch jalan
+Pola standar aplikasi chat saat mengunduh lampiran: buat Blob ->
+`URL.createObjectURL(blob)` -> buat anchor `<a download>` ->
+klik anchor (memicu DownloadListener dengan URL blob:) -> LANGSUNG
+`URL.revokeObjectURL(url)` secara sinkron. `fetch(blobUrl)` kami
+berjalan ASINKRON (evaluateJavascript setelah DownloadListener
+terpanggil) — saat fetch dieksekusi, URL sudah dicabut halaman ->
+`fetch` melempar `TypeError: Failed to fetch`. Persis toast yang
+tampil di screenshot 18:00 WIB. Kemungkinan kedua (lebih kecil):
+blob dibuat di iframe/origin berbeda — fetch dari konteks halaman
+utama tetap bisa membacanya bila se-origin, tapi hook registry
+(v6.2) hanya dipasang di window utama; bila blob dibuat di iframe,
+registry MISS dan fetch fallback yang bekerja (bila blob belum
+dicabut). v6.2 menutup penyebab pertama — yang paling mungkin —
+tanpa menebak: hook menahan blob + log mencatat HIT/MISS tiap
+percobaan, jadi tes berikutnya membuktikan sendiri jalurnya.
+
+### Perubahan v6.2 (dibanding v6.1) — SATU PASANG: hook + probe registry
+1. HOOK BLOB (fungsi baru `installBlobHook`, dipanggil dari
+   `ContainmentClient.onPageFinished` per tab, tiap page finish):
+   override `URL.createObjectURL` agar menyimpan Blob ke registry
+   `window.__fkBlobs[url] = blob` (hanya Blob; MediaSource dan
+   kawan-kawan tetap diteruskan ke aslinya tanpa disimpan), dan
+   override `URL.revokeObjectURL` agar TIDAK langsung mencabut —
+   pencabutan asli ditunda 60 detik (`setTimeout`), lalu URL dihapus
+   dari registry. Selama 60 detik itu, unduhan masih bisa membaca
+   Blob dari registry walau halaman sudah "mencabutnya". Pemasangan
+   idempotent (`window.__fkHookInstalled` mencegah pembungkusan
+   ganda bila onPageFinished terpanggil lagi pada dokumen yang sama
+   — SPA); dokumen yang dimuat ulang (window baru) memasang hook
+   baru. Pemasangan 'ok' (baru) dicatat SATU baris ke log (bukti
+   hook hidup — berguna saat diagnosis REGISTRY MISS); 'sudah'
+   tidak dicatat supaya log tidak berisik; gagal dicatat ke log —
+   BUKAN crash, BUKAN toast (pemasangan gagal bukan kesalahan
+   pengguna; fetch fallback v6.1 tetap ada). Semua dalam try/catch +
+   IIFE; `evaluateJavascript` di thread UI (runOnUiThread).
+   `ContainmentClient` kini menerima index tab (konstruktor
+   `ContainmentClient(cookieManager, index)`) supaya hook + log
+   tahu nomor tabnya — satu-satunya titik konstruksi ada di setupTab.
+2. PROBE REGISTRY DULU (`downloadBlobViaJs` ditulis ulang):
+   Langkah 1 menanyakan `window.__fkBlobs[url]` via
+   `evaluateJavascript` dengan ValueCallback — hasil 1 (HIT) / 0
+   (MISS) sebagai ANGKA supaya callback tidak perlu mengupas tanda
+   kutip JSON. Hasil dicatat ke log ("BLOB REGISTRY HIT/MISS") —
+   baris ini yang membuktikan apakah hook hidup dan blob-nya
+   tertahan. Langkah 2a (HIT): `readBlobFromRegistry` —
+   `FileReader.readAsDataURL` langsung dari Blob registry ->
+   `FolderKantorBlob.saveBase64` (jalur simpan yang sama seperti
+   v6.1). Langkah 2b (MISS): `fetchBlobViaJs` — jalur v6.1
+   (fetch + FileReader -> saveBase64) beserta saveError-nya, tidak
+   berubah satu baris pun. Probe gagal (exception apa pun) =
+   perlakukan sebagai MISS dan jalankan fetch fallback — jangan
+   gagalkan unduhan karena pemeriksaannya.
+3. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil (profil
+   sebelum load) + containment v4 (kedua tab) + penangkap crash
+   (FolderKantorApp -> CrashCatcher) + flush cookie v5.1 (onPause +
+   onPageFinished per profil) + Activity polos + izin INTERNET saja
+   (TIDAK ADA izin baru) + tanpa FLAG_SECURE + tanpa clear-data +
+   tanpa setDataDirectorySuffix + tanpa CookieManager.getInstance()
+   global + file chooser v6 + DownloadListener + log unduhan v6.1 +
+   jalur data: v6.1 + jalur http/https v6.
+
+### Verifikasi statis v6.2 — semua lolos
+- `build-manual.sh` exit 0; APK 2.609.615 byte, SHA-256
+  `589e18ecb05e020d7c0c5c7bb42a9724f3dfa9a5001405f48ee305cdebf4fc0c`
+  (ketiga salinan — manual-build + app/build/outputs +
+  your_files/folder-kantor-v62.apk — identik; ukuran byte sama
+  persis dengan v6.1 adalah kebetulan alignment zip — SHA berbeda,
+  dex terbukti berisi kode baru).
+- aapt2 badging: paket `id.magang.folderkantor`, versionCode 9,
+  versionName `0.6.2-poc`, minSdk 26, targetSdk 34, izin HANYA
+  INTERNET.
+- apksigner verify: v2+v3 lolos, 1 signer.
+- dexdump: `installBlobHook` 12, `__fkBlobs` 3,
+  `readBlobFromRegistry` 6, `fetchBlobViaJs` 7,
+  `revokeObjectURL` 1, `createObjectURL` 1, `__fkHookInstalled` 1,
+  `__fkOrigCreate` 1, `__fkOrigRevoke` 1, `evaluateJavascript` 7
+  (v6.1: 2 — bertambah: hook 1 + probe 1 + registry 1 + fetch 1),
+  `saveBase64` 4, `saveError` 6, `FolderKantorBlob` 5, string
+  "BLOB REGISTRY" 1, "HOOK OK" 1, "HOOK GAGAL" 3;
+  `setDataDirectorySuffix` hitungan mentah 6 — keenamnya di dalam
+  library androidx.webkit sendiri, 0 (nol) pemanggilan dari kode
+  aplikasi (`id/magang/folderkantor`). Sama seperti v5/v6/v6.1.
+- Grep source: clear-data = 0 di kode (1 kemunculan di KDoc sebagai
+  daftar larangan); `CookieManager.getInstance` = 0 di kode (hanya
+  KDoc/komentar sebagai larangan); `setDataDirectorySuffix` = 0 di
+  kode (1 kemunculan di KDoc sebagai larangan). Manifest: INTERNET
+  saja, tanpa izin baru.
+- Urutan kode terverifikasi (baca MainActivity.kt utuh setelah edit):
+  `ContainmentClient(cookieManager, index)` di setupTab (baris 445);
+  `installBlobHook(view, tabIndex)` di `onPageFinished` (baris 625);
+  `installBlobHook` terdefinisi (baris 945); `startDownload`
+  bercabang blob: -> `downloadBlobViaJs` (probe registry ->
+  HIT `readBlobFromRegistry` / MISS `fetchBlobViaJs`), data: ->
+  `saveDataUrl`, http/https -> DownloadManager.
+- Tidak ada kredensial di proyek (grep apiKey/claim/wallet/email
+  Guru/DID Synmerco = 0).
+- README.md diperbarui: status v6.2 (jujur — v6.1 belum lolos penuh,
+  fetch blob gagal di tes live).
+- Catatan perbaikan saat edit: satu fragmen KDoc sempat kehilangan
+  pembuka `/**` saat penggantian fungsi `downloadBlobViaJs` —
+  tertangkap saat pemeriksaan grep dan diperbaiki sebelum build
+  (fragmen dipindah ke KDoc `startDownload` yang benar; KDoc
+  `installBlobHook` dibuka dengan benar). Build yang dikirim sudah
+  berisi perbaikan itu.
+
+## 33. Tes penerimaan v6.2 — HASIL JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+
+Tes penerimaan yang diminta **TIDAK BISA dijalankan di mesin ini**:
+emulator SUDAH TERBUKTI tidak bisa boot di VM ini (tanpa
+KVM/akselerasi perangkat keras), tidak ada perangkat adb, dan
+muse.ai tidak bisa dijangkau dari VM (proxy 403). **JANGAN dianggap
+tes live lolos** — yang lolos adalah verifikasi STATIS di atas
+(hook terpasang di onPageFinished kedua tab, probe registry +
+fallback fetch di jalur blob:, tidak ada izin baru, tidak ada
+clear-data).
+
+Tes live menjadi langkah uji A35 (lihat `v6-2-package.txt`). Yang
+paling penting dari tes ini adalah ISI LOG: baris `HOOK OK` (hook
+hidup di tab itu) + baris `BLOB REGISTRY HIT` (blob tertahan dan
+dibaca dari registry) + `BLOB OK` (file tersimpan). Bila yang muncul
+`BLOB REGISTRY MISS` lalu fetch gagal lagi, log itu bukti hook
+tidak menangkap blob-nya (dibuat sebelum hook terpasang, atau di
+iframe/origin lain) — dan patch berikutnya menangani jalur itu,
+bukan menebak ulang.
+
+## 34. Di mana v6.2 berhenti (pernyataan eksplisit)
+
+**v6.2 berhenti di hook blob: tahan revoke + probe registry.**
+Setelah v6.2 lolos penuh di A35 (file dari chat sampai ke Download
+di kedua tab + log menunjukkan HOOK OK + BLOB REGISTRY HIT + BLOB
+OK), langkah berikut sesuai urutan awal: dorong perubahan v6.1 +
+v6.2 ke repo GitHub folder-kantor (repo dibuat di v6, HEAD ac2b218
+— v6.1 dan v6.2 belum masuk repo; perubahan keduanya belum
+di-commit) dan nyatakan PoC selesai. Tidak ada fitur baru yang
+ditambahkan di v6.2 di luar hook + probe registry.
+
+## 35. v6.3 — Paksa seleksi teks + perbaiki jalur salin (0.6.3-poc, versionCode 10)
+
+Laporan Guru (3 Des 2026 18:07 WIB, dari dalam aplikasi): "teks
+tidak bisa di copi, langsung harus lewat screen hp" — teks di dalam
+aplikasi tidak bisa disalin, sehingga Guru harus lewat layar HP
+langsung (screenshot) untuk mengambil teks. KRITIS untuk alur kerja
+Guru: laporan buat Bro dikirim sebagai teks polos di chat justru
+supaya bisa dicopas — bila salin tidak jalan di dalam aplikasi, alur
+itu putus.
+
+KOREKSI DIAGNOSIS (Guru, tap opsi 18:10 WIB): "Menu muncul, tapi
+Salin tidak jalan." — SELEKSI teks BERJALAN (teks terseleksi, menu
+aksi muncul); yang MACET adalah langkah SALIN-nya. Jadi fokus
+perbaikan BERGESER: bukan (hanya) memaksa user-select, tapi
+MEMPERBAIKI JALUR SALIN.
+
+### Audit kode — TIDAK ADA pemati seleksi di aplikasi
+Sebelum mengubah apa pun, MainActivity.kt dibaca UTUH (1.231 baris)
++ grep audit: TIDAK ADA `OnLongClickListener` / `onLongClick`,
+TIDAK ADA `isLongClickable=false`, TIDAK ADA `setOnTouchListener` /
+`onTouch`, TIDAK ADA `FLAG_SECURE`, TIDAK ADA pemblokir context
+menu (`onCreateContextMenu` / `registerForContextMenu`), TIDAK ADA
+`setTextIsSelectable` / `user-select` di kode. WebSettings di
+setupTab hanya: `javaScriptEnabled = true`,
+`domStorageEnabled = true`, `setSupportMultipleWindows(true)`,
+`javaScriptCanOpenWindowsAutomatically = true`. Long-press WebView
+tidak pernah disentuh (perilaku bawaan: long-press -> seleksi +
+action mode Salin). Kesimpulan audit: kode aplikasi BERSIH — bukan
+tersangka. Tersangka adalah HALAMAN: muse.ai web UI (a) bisa saja
+mematikan seleksi lewat CSS `user-select:none` dan/atau (b) yang
+lebih cocok dengan gejala "menu muncul, Salin tidak jalan":
+handler 'copy' halaman memanggil `preventDefault` sehingga salinan
+sistem dibatalkan, atau tombol Salin halaman memakai
+`navigator.clipboard.writeText` yang gagal diam-diam di WebView.
+v6.3 memperbaiki KETIGANYA (CSS + jalur salin + polyfill) tanpa
+menebak mana yang tepat — log mencatat mana yang jalan.
+
+### Perubahan v6.3 (dibanding v6.2) — SATU PAKET: salin
+1. AUDIT (di atas): tidak ada yang diubah dari hasil audit — audit
+   hanya membuktikan aplikasi bukan biang masalah, jadi perbaikan
+   memang harus dari sisi injeksi + jembatan.
+2. JEMBATAN CLIPBOARD NATIVE (kelas baru `CopyBridge`, satu instance
+   per tab, dipasang di setupTab SEBELUM loadUrl sebagai
+   `"FolderKantorCopy"` — persis pola `BlobBridge` v6.1):
+   `copy(text)` menulis langsung ke
+   `ClipboardManager.setPrimaryClip(ClipData.newPlainText(...))` —
+   jalur salin yang tidak bergantung pada halaman. ISI TEKS TIDAK
+   PERNAH dicatat ke log (hanya jumlah karakter: "COPY OK chars=N")
+   — teks yang disalin bisa berisi apa saja, dan file log ada di
+   Download publik yang bisa diteruskan. Salin gagal = log saja
+   ("COPY GAGAL <Exception>") — bukan crash, bukan toast.
+3. CAPTURE-PHASE COPY HANDLER (di `installSelectionFix`):
+   `document.addEventListener('copy', ..., true)` — jalan SEBELUM
+   handler halaman; membaca `window.getSelection().toString()` dan
+   mengirimnya ke `FolderKantorCopy.copy`; lalu
+   `stopImmediatePropagation` supaya handler halaman tidak sempat
+   `preventDefault` (default action tetap jalan — salinan sistem +
+   salinan jembatan menulis teks yang sama, tidak bentrok). Bila
+   seleksi kosong, tidak lakukan apa-apa. 'cut' tetap
+   `stopImmediatePropagation` saja (bukan gejala yang dilaporkan).
+4. POLYFILL `navigator.clipboard.writeText` (upaya terbaik): alihkan
+   `Clipboard.prototype.writeText` — lalu
+   `navigator.clipboard.writeText` (assignment, lalu
+   `Object.defineProperty` bila assignment gagal) — ke jembatan
+   native dengan `Promise.resolve()`. Bila tidak satu pun bisa
+   ditimpa, injeksi mengembalikan `'ok-nopolyfill'` (dicatat ke log
+   sebagai "SEL POLYFILL clipboard tidak bisa ditimpa", bukan crash,
+   bukan toast) dan lanjut — tombol Salin halaman yang memakai
+   Clipboard API tetap pakai API bawaan.
+5. TETAP — INJEKSI CSS + SELEKSI (rencana awal v6.3, dipertahankan):
+   `installSelectionFix` (dipanggil dari
+   `ContainmentClient.onPageFinished` per tab, tiap page finish —
+   pola `installBlobHook` v6.2) menyisipkan
+   `<style id="fk-select-style">` dengan
+   `* { -webkit-user-select:text !important; user-select:text
+   !important; -webkit-touch-callout:default !important; }`
+   (`!important` mengalahkan inline style halaman), lalu
+   `document.onselectstart = return true`,
+   `document.oncontextmenu = null` (biarkan default — JANGAN
+   memblokir context menu), plus listener capture-phase untuk
+   'selectstart' yang `stopImmediatePropagation` (listener capture
+   berjalan SEBELUM handler bubble-phase halaman, jadi pencegat
+   halaman tidak sempat `preventDefault`; stop propagation TIDAK
+   membatalkan default action). `oncontextmenu` sengaja TIDAK diberi
+   capture-blocker: di WebView, action mode seleksi (Salin)
+   digerakkan oleh seleksi itu sendiri, bukan oleh event contextmenu.
+   Pemasangan idempotent (`window.__fkSelInstalled`); hasil 'ok' /
+   'ok-nopolyfill' / 'sudah' / 'gagal:<alasan>' — 'ok' dicatat SATU
+   baris ke log ("SEL OK"); 'sudah' tidak dicatat; gagal dicatat ke
+   log — BUKAN crash, BUKAN toast. Semua dalam try/catch + IIFE;
+   `evaluateJavascript` di thread UI (runOnUiThread).
+6. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil (profil
+   sebelum load) + containment v4 (kedua tab) + penangkap crash
+   (FolderKantorApp -> CrashCatcher) + flush cookie v5.1 (onPause +
+   onPageFinished per profil) + hook blob v6.2 + log unduhan v6.1 +
+   file chooser v6 + Activity polos + izin INTERNET saja (TIDAK ADA
+   izin baru) + tanpa FLAG_SECURE + tanpa clear-data + tanpa
+   setDataDirectorySuffix + tanpa `CookieManager.getInstance()`
+   global + jalur data: v6.1 + jalur http/https v6.
+
+### Verifikasi statis v6.3 — semua lolos
+- `build-manual.sh` exit 0; APK 2.609.615 byte, SHA-256
+  `83fb9cf99d734069b3281390b316728d442f4bb14eb3894d1d6821a6747b28ad`
+  (ketiga salinan — manual-build + app/build/outputs +
+  your_files/folder-kantor-v63.apk — identik).
+- aapt2 badging: paket `id.magang.folderkantor`, versionCode 10,
+  versionName `0.6.3-poc`, minSdk 26, targetSdk 34, izin HANYA
+  INTERNET.
+- apksigner verify: v2+v3 lolos, 1 signer.
+- Dex (dexdump hitungan referensi metode + `strings` untuk
+  literal): `installSelectionFix` 4, `CopyBridge` 7,
+  `installBlobHook` 4, `readBlobFromRegistry` 2, `fetchBlobViaJs` 2,
+  `saveBase64` 1, `saveError` 1; literal `FolderKantorCopy` /
+  `__fkSelInstalled` / `__fkBlobs` / `"SEL OK"` / `"COPY OK"` ada di
+  dex (strings); `setDataDirectorySuffix` hanya di kelas library
+  androidx.webkit (`ProcessGlobalConfig`, `ApiHelperForP`) — 0 (nol)
+  dari kode aplikasi (`id/magang/folderkantor`). Sama seperti
+  v5/v6/v6.1/v6.2.
+- Sintaks JS injeksi diperiksa: JS `installSelectionFix` diekstrak
+  dari source Kotlin dan lolos `node --check` (catatan: percobaan
+  ekstraksi pertama kehilangan literal terakhir karena regex —
+  diperbaiki, ekstraksi ulang lengkap 1.452 karakter dan lolos).
+- Grep source: clear-data = 0 di kode (kemunculan hanya di KDoc
+  v5.1 sebagai daftar larangan); `CookieManager.getInstance` = 0 di
+  kode (hanya KDoc/komentar sebagai larangan); `setDataDirectorySuffix`
+  = 0 di kode (1 kemunculan di KDoc sebagai larangan). Manifest:
+  INTERNET saja, tanpa izin baru.
+- Urutan kode terverifikasi (baca MainActivity.kt utuh setelah edit):
+  `addJavascriptInterface(CopyBridge(index), "FolderKantorCopy")`
+  di setupTab (baris 512, SEBELUM loadUrl);
+  `installSelectionFix(view, tabIndex)` di `onPageFinished` (baris
+  690, setelah `installBlobHook`); `installSelectionFix`
+  terdefinisi (baris 1106); `CopyBridge` terdefinisi (setelah
+  `BlobBridge`).
+- Tidak ada kredensial di proyek (grep apiKey/claim/wallet/email
+  Guru/DID Synmerco = 0).
+- README.md diperbarui: status v6.3 (jujur — v6.2 belum lolos penuh,
+  unduhan blob belum dites live; salin teks belum lolos).
+
+## 36. Tes penerimaan v6.3 — HASIL JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+
+Tes penerimaan yang diminta **TIDAK BISA dijalankan di mesin ini**:
+emulator SUDAH TERBUKTI tidak bisa boot di VM ini (tanpa
+KVM/akselerasi perangkat keras), tidak ada perangkat adb, dan
+muse.ai tidak bisa dijangkau dari VM (proxy 403). **JANGAN dianggap
+tes live lolos** — yang lolos adalah verifikasi STATIS di atas
+(jembatan clipboard terpasang di setupTab kedua tab, injeksi
+seleksi + salin terpasang di onPageFinished kedua tab, sintaks JS
+lolos node --check, tidak ada izin baru, tidak ada clear-data).
+
+Tes live menjadi langkah uji A35 (lihat `v6-3-package.txt`). Yang
+paling penting dari tes ini adalah ISI LOG: baris `SEL OK` (injeksi
+hidup di tab itu) + baris `COPY OK chars=N` (jembatan menyalin —
+tanpa isi teks di log) membuktikan jalur salin jalan. Bila yang
+muncul `SEL POLYFILL clipboard tidak bisa ditimpa`, tombol Salin
+halaman tetap pakai API bawaan — dan tes tempel yang menentukan
+apakah itu cukup. Tes unduhan blob v6.2 BELUM PERNAH dites live —
+tes v6.3 sekalian mengulang tes unduhan itu (tap PDF tes -> toast
+"File tersimpan di Download" + baris HOOK OK + BLOB REGISTRY HIT +
+BLOB OK di log).
+
+## 37. Di mana v6.3 berhenti (pernyataan eksplisit)
+
+**v6.3 berhenti di paksa seleksi teks + perbaiki jalur salin.**
+Setelah v6.3 lolos penuh di A35 (salin teks jalan di kedua tab:
+tekan lama -> menu -> Salin -> tempel di aplikasi lain utuh — DAN
+unduhan blob v6.2 jalan: file dari chat sampai ke Download di
+kedua tab + log menunjukkan HOOK OK + BLOB REGISTRY HIT + BLOB
+OK), langkah berikut sesuai urutan awal: dorong perubahan v6.1 +
+v6.2 + v6.3 ke repo GitHub folder-kantor (repo dibuat di v6, HEAD
+ac2b218 — v6.1, v6.2, dan v6.3 belum masuk repo; perubahan ketiganya
+belum di-commit) dan nyatakan PoC selesai. Tidak ada fitur baru
+yang ditambahkan di v6.3 di luar seleksi + salin.
+
+## 38. v6.4 — SANITASI NAMA FILE (0.6.4-poc, versionCode 11)
+
+### 38.1 Insiden 18:21 WIB (bukti live, bukan tebakan)
+
+Guru (dari dalam aplikasi, 3 Des 2026 18:21 WIB): tap file APK hasil
+unduhan di chat -> dialog "Cari di Play Store? Anda tidak memiliki
+aplikasi yang dapat membuka jenis file ini" — SAMA seperti insiden
+17:53 WIB (file `app-debug.apk (1)`). Bedanya: kali ini file yang
+dikirim bernama bersih `folder-kantor-v63.apk`, jadi penyebabnya
+BUKAN tabrakan nama — melainkan nama file hasil unduhan DI DALAM
+aplikasi yang kemungkinan kehilangan ekstensi .apk (unduhan lewat
+blob: URL tanpa Content-Disposition membuat tebakan nama file tidak
+mengandung ekstensi yang benar).
+
+### 38.2 Temuan jalur nama file (dari kode)
+
+- (a) http/https (DownloadManager): `URLUtil.guessFileName(url,
+  contentDisposition, mimeType)` — cukup baik bila Content-Disposition
+  ada atau path URL berakhiran nama file; rawan bila path URL berupa
+  hash/UUID tanpa ekstensi + mime generik.
+- (b) blob: (JS bridge -> `BlobBridge.saveBase64` ->
+  `DownloadLog.saveFile`): PALING RAWAN. `guessFileName(
+  "blob:https://muse.ai/<uuid>", null, mime)` menghasilkan UUID
+  telanjang tanpa ekstensi; mime
+  `application/vnd.android.package-archive` -> "<uuid>.apk" (installer
+  bisa dibuka, nama salah), mime null / `application/octet-stream` ->
+  "<uuid>.bin" atau tanpa ekstensi (Android tidak mengenalinya sebagai
+  APK -> dialog Play Store). `saveFile` lama TIDAK menyentuh nama sama
+  sekali (hanya `ifBlank` -> "download.bin"). Satu-satunya sumber nama
+  ASLI di jalur blob: atribut `download` pada anchor yang diklik
+  halaman — DownloadListener tidak menerimanya (hanya URL blob: +
+  mime + contentDisposition).
+- (c) data: (`saveDataUrl`): `guessFileName` pada URL data: tidak bisa
+  diandalkan (segmen terakhir bisa berupa potongan payload/header).
+
+### 38.3 Perubahan v6.4 (di atas v6.3, tanpa sentuh yang lain)
+
+1. HELPER SATU TEMPAT — `DownloadLog.resolveFileName(url,
+   contentDisposition, mimeType, fallbackName, preferredName)`:
+   (a) utamakan preferredName (atribut download anchor — khusus
+   blob:), lalu Content-Disposition (`filename=` quoted/unquoted +
+   RFC 5987 `filename*=UTF-8''...`), (b) segmen terakhir path URL
+   (tanpa query/fragment, URL-decode), lalu tebakan guessFileName;
+   (c) ekstensi dicocokkan dengan mime (peta: apk/pdf/zip/jpg/png/
+   gif/webp/txt/csv/html/json/mp4/mp3/doc/docx/xls/xlsx): tanpa
+   ekstensi -> tambahkan dari mime bila diketahui; ekstensi generik
+   (.bin/.dat/.tmp) + mime spesifik -> ganti; ekstensi dikenal tapi
+   beda dengan mime spesifik -> mime menang (alias jpeg==jpg,
+   htm==html dikecualikan); mime generik (octet-stream/kosong/null)
+   TIDAK PERNAH mengubah ekstensi yang sudah ada; mime tidak dikenal
+   DAN tanpa ekstensi -> nama dibiarkan apa adanya (jangan menebak
+   ekstensi); (d) perbaiki akhiran duplikat SETELAH ekstensi
+   ("nama.apk (1)" / "nama.apk (1) (2)" -> "nama.apk"; " (N)" SEBELUM
+   ekstensi adalah penomoran SAH — jangan dihapus; tanpa ekstensi,
+   "Laporan (1)" -> "Laporan"); (e) hapus karakter tak aman untuk
+   nama file (`/ \ : * ? " < > |` + kontrol).
+2. ANTI-DUPLIKAT — `DownloadLog.uniqueDisplayName(context, name)`:
+   bila nama sudah ada di folder Download, beri nomor SEBELUM
+   ekstensi ("nama (1).apk", "nama (2).apk") — JANGAN PERNAH sesudah
+   ekstensi. Pengecekan lewat MediaStore (API 29+; tanpa izin
+   penyimpanan, query hanya melihat file yang dibuat aplikasi ini
+   sendiri — itu justru set yang bisa bertabrakan dengan unduhan
+   aplikasi ini); API 26-28 lewat File.exists di penyimpanan privat.
+   Bila pengecekan gagal, kembalikan nama apa adanya — jangan
+   gagalkan unduhan karena pemeriksaannya.
+3. PENCATAT NAMA ANCHOR (khusus blob:) — `installBlobHook` kini juga
+   memasang listener klik (capture phase, sekali per dokumen via
+   `window.__fkDlHookInstalled`) yang mencatat atribut `download`
+   dari anchor yang diklik (fallback: teks anchor, dipotong 200
+   karakter) ke `window.__fkDlName` + `window.__fkDlTime`. Listener
+   hanya MEMBACA atribut — tanpa preventDefault / stopPropagation.
+   `downloadBlobViaJs` menanyakan nama itu DULU (segar < 60 detik,
+   dikonsumsi sekali; basi/kosong = pakai tebakan guessFileName),
+   lalu tetap lewat `resolveFileName` sebelum dipakai; bila berbeda
+   dari tebakan awal, dicatat ke log ("BLOB NAME ..."). Probe
+   registry dipindah ke fungsi sendiri `probeRegistryAndRead`
+   (langkahnya tidak berubah: HIT -> readBlobFromRegistry, MISS ->
+   fetchBlobViaJs). Parser hasil evaluateJavascript
+   (`parseJsString`, via `org.json.JSONTokener`).
+4. CHOKE POINT AKHIR — `DownloadLog.saveFile` kini menerapkan
+   `resolveFileName` + `uniqueDisplayName` sebelum menulis, dan
+   mencatat nama AKHIR sebagai baris "SAVE AS <nama>" di log (nama
+   saja, JANGAN isi file). Jalur http/https di `startDownload` juga
+   memakai helper yang sama + `uniqueDisplayName` sebelum enqueue
+   (baris "SAVE AS" + toast memakai nama akhir).
+5. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil +
+   containment v4 + penangkap crash + flush cookie v5.1 + hook blob
+   v6.2 + jembatan salin v6.3 (CopyBridge + installSelectionFix —
+   TIDAK disentuh; tes salin di A35 masih menunggu) + file chooser
+   v6 + Activity polos + izin INTERNET saja + tanpa FLAG_SECURE +
+   tanpa clear-data + tanpa setDataDirectorySuffix + tanpa
+   CookieManager.getInstance() global.
+6. Versi: versionCode 11, versionName 0.6.4-poc — di
+   `app/build.gradle.kts` DAN di `build-manual.sh` baris 75
+   (aapt2 link meng-hardcode versi; build pertama v6.4 sempat
+   menghasilkan APK berlabel 0.6.3-poc karena skrip belum diperbarui
+   — tertangkap dari badging sebelum dikirim, diperbaiki, build
+   ulang; APK 0.6.3-poc itu tidak pernah dikirim ke Guru).
+
+### 38.4 Batas yang diketahui (jujur)
+
+Bila nama anchor TIDAK tercatat (unduhan dipicu tanpa klik anchor —
+mis. `location.href = blobUrl` atau klik di iframe) DAN mime
+generik (octet-stream/null), ekstensi tidak bisa dipulihkan — file
+tersimpan bernama UUID tanpa ekstensi dan baris "SAVE AS" di log
+akan menunjukkannya apa adanya. Ini satu-satunya jalur yang tersisa
+tanpa nama; semua jalur lain kini punya ekstensi yang benar. Sniffing
+isi file (magic bytes) sengaja TIDAK dilakukan — APK adalah ZIP
+secara magic, jadi sniffing tidak bisa membedakan .apk dari .zip.
+
+## 39. Verifikasi statis v6.4 — semua lolos
+
+- `build-manual.sh` exit 0; APK **2.613.711 byte**, SHA-256
+  **`2af28fd66332cb4e07860ab82a8b1e9adc0dcc4c11cd099345552b6bf490bffc`**
+  — ketiga salinan identik (manual-build + app/build/outputs +
+  your_files/folder-kantor-v64.apk).
+- aapt2 badging: `id.magang.folderkantor`, versionCode **11**,
+  versionName **0.6.4-poc**, minSdk 26, targetSdk 34, izin **HANYA
+  INTERNET**. apksigner verify v2+v3, 1 signer.
+- Dex: `resolveFileName` 8, `uniqueDisplayName` 8, `__fkDlName` 4,
+  `__fkDlHookInstalled` 2, `FolderKantorCopy` 5, `installBlobHook` 12,
+  `installSelectionFix` 12, `"SAVE AS"` 2, `"BLOB NAME"` 1;
+  `setDataDirectorySuffix` mentah 6 — keenamnya di library
+  androidx.webkit, **0 dari kode aplikasi**.
+- Sintaks JS injeksi lolos `node --check` (hook blob + pencatat nama
+  1.050 karakter; probe nama 187 karakter). Catatan: percobaan
+  ekstraksi pertama mengambil literal berlebih di luar assignment
+  `val js` (string log sesudahnya ikut tercuplik) sehingga check
+  gagal pada polusi ekstraksi, BUKAN pada JS-nya — ekstraksi ulang
+  hanya pada rantai literal `val js` lolos.
+- Logika `resolveFileName` diuji 13 kasus (cermin Python dari regex
+  yang sama): nama apk utuh, UUID + mime apk -> "<uuid>.apk", UUID +
+  octet-stream -> tetap tanpa ekstensi (batas di atas),
+  "app-debug.apk (1)" -> "app-debug.apk", "file.bin" + pdf ->
+  "file.pdf", "photo.jpg" + png -> "photo.png", "photo.jpeg" + jpeg
+  -> tetap, "my file (1).apk" -> tetap, "Laporan (1)" + pdf ->
+  "Laporan.pdf", "download" + pdf -> "download.pdf" — SEMUA LOLOS.
+- Grep source: clear-data = 0 di kode; `CookieManager.getInstance`
+  = 0 di kode (1 kemunculan di komentar `//` sebagai larangan);
+  `setDataDirectorySuffix` = 0 di kode (1 kemunculan di KDoc sebagai
+  larangan). Manifest: INTERNET saja, tanpa izin baru. Tanpa
+  kredensial di proyek.
+- Urutan kode terverifikasi: `resolveFileName` dipakai di
+  `startDownload` (setelah guessFileName) + `downloadBlobViaJs`
+  (nama anchor) + `saveFile` (choke point); `uniqueDisplayName`
+  dipakai di `startDownload` (jalur http) + `saveFile`; pencatat
+  nama dipasang di `installBlobHook`; `CopyBridge` +
+  `installSelectionFix` tidak berubah satu baris pun.
+- README.md diperbarui ke status v6.4 (jujur — tes salin v6.3 dan
+  unduhan blob v6.2 belum lolos penuh; tes live A35 masih menunggu).
+
+## 40. Tes penerimaan v6.4 — HASIL JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+
+Tes penerimaan yang diminta **TIDAK BISA dijalankan di mesin ini**:
+emulator SUDAH TERBUKTI tidak bisa boot di VM ini (tanpa
+KVM/akselerasi perangkat keras), tidak ada perangkat adb, dan
+muse.ai tidak bisa dijangkau dari VM (proxy 403). **JANGAN dianggap
+tes live lolos** — yang lolos adalah verifikasi STATIS di atas
+(helper sanitasi ada di dex, JS pencatat nama lolos node --check,
+13 kasus logika lolos, tidak ada izin baru, tidak ada clear-data).
+
+Tes live menjadi langkah uji A35 (lihat `v6-4-package.txt`). Yang
+paling penting dari tes ini adalah ISI LOG: baris `SAVE AS
+folder-kantor-v64.apk` (nama akhir yang benar-benar tersimpan) +
+`BLOB NAME ...` (nama dari anchor) membuktikan jalur nama jalan.
+Bila yang muncul `SAVE AS <uuid>.apk` (tanpa BLOB NAME) = hook nama
+tidak menangkap anchor-nya — laporkan itu; bila `SAVE AS <uuid>`
+tanpa ekstensi = anchor tidak ada DAN mime generik (batas §38.4).
+
+## 41. Di mana v6.4 berhenti (pernyataan eksplisit)
+
+**v6.4 berhenti di sanitasi nama file unduhan.** Setelah v6.4 lolos
+penuh di A35 (unduh APK v6.4 dari DALAM aplikasi -> file bernama
+folder-kantor-v64.apk -> tap -> masuk installer; unduh PDF tes ->
+nama berakhiran .pdf dan bisa dibuka; regresi: salin teks v6.3,
+upload, sesi, pindah tab), langkah berikut sesuai urutan awal:
+dorong perubahan v6.1 + v6.2 + v6.3 + v6.4 ke repo GitHub
+folder-kantor (repo dibuat di v6, HEAD ac2b218 — v6.1, v6.2, v6.3,
+dan v6.4 belum masuk repo; perubahan keempatnya belum di-commit)
+dan nyatakan PoC selesai. Tidak ada fitur baru yang ditambahkan di
+v6.4 di luar sanitasi nama file.
+
+## 42. VERDIK AKHIR — PoC SELESAI (3 Desember 2026, 19:27 WIB)
+
+**PoC Folder Kantor dinyatakan SELESAI.** Semua gerbang penerimaan
+lolos di Samsung A35 Guru (live, dari dalam aplikasi) — bukan lagi
+verifikasi statis:
+
+| Gerbang | Versi | Hasil live | Waktu (WIB) |
+|---|---|---|---|
+| Tab "Anak Magang" + "Bang Buzz", login bersamaan, sesi bertahan setelah tutup, upload/kirim gambar, pindah tab tanpa reload | v6 (0.6.0-poc) | LOLOS | 3 Des 17:34 |
+| Unduhan APK (nama benar `folder-kantor-v64.apk` -> tap -> masuk installer, bukan dialog Play Store), ZIP, PDF | v6.4 (0.6.4-poc) | LOLOS | 3 Des 19:17–19:18 |
+| Salin teks (tekan lama -> Salin -> tempel di aplikasi lain, teks sampai utuh) | v6.3 (0.6.3-poc) | LOLOS | 3 Des 19:27 |
+
+Bukti salin: Guru menempel kembali pesan utuh (teks + emoji
+lengkap) dari dalam aplikasi — CopyBridge jalan. v6.4 terinstal
+19:14 WIB ("Apk done juga" — Guru).
+
+Pelajaran yang tercatat (insiden nama file):
+- 17:53 WIB: file `app-debug.apk (1)` — akhiran " (1)" SETELAH
+  .apk merusak ekstensi -> Android tidak mengenalinya sebagai APK
+  -> dialog "Cari di Play Store?". v6.4 memperbaikinya
+  (`uniqueDisplayName` menomori SEBELUM ekstensi: "nama (1).apk").
+- 18:21 WIB: dialog yang sama untuk file v6.3 yang dikirim bernama
+  bersih — penyebabnya jalur blob: (`guessFileName` UUID telanjang,
+  mime generik -> tanpa ekstensi). v6.4 menutupnya (`resolveFileName`
+  + pencatat nama anchor `window.__fkDlName` + log "SAVE AS").
+- Cara instal sementara selama bug itu hidup — unduh APK dari
+  aplikasi Muse biasa (di luar Folder Kantor), di mana nama file
+  tetap utuh — TIDAK LAGI DIPERLUKAN setelah v6.4: unduhan dari
+  dalam aplikasi kini menyimpan nama yang benar.
+
+Perubahan v6.1–v6.4 didorong ke repo GitHub folder-kantor dalam
+SATU commit (working tree sudah gabungan keempat versi; state
+per-versi tidak bisa direkonstruksi — dicatat jujur di pesan
+commit). APK dan debug.keystore TIDAK masuk repo (gitignore) —
+checkout baru membuat keystore debug sendiri dan tidak bisa
+menimpa APK lama tanpa uninstall.
+
+Tidak ada langkah berikut yang dijadwalkan — PoC selesai. Bila Guru
+meminta fitur baru, itu pekerjaan baru, bukan bagian PoC ini.

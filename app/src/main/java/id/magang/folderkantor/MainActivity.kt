@@ -3,6 +3,8 @@ package id.magang.folderkantor
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -13,11 +15,13 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -30,11 +34,144 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
+ * Folder Kantor — PoC v6.4 SANITASI NAMA FILE, 0.6.4-poc.
+ *
+ * INSIDEN (Guru, 3 Des 2026 18:21 WIB, dari dalam aplikasi): tap file
+ * APK hasil unduhan di chat -> dialog "Cari di Play Store? Anda tidak
+ * memiliki aplikasi yang dapat membuka jenis file ini" — SAMA seperti
+ * insiden 17:53 WIB (file `app-debug.apk (1)`). Bedanya: kali ini file
+ * yang dikirim bernama bersih `folder-kantor-v63.apk`, jadi penyebabnya
+ * BUKAN tabrakan nama — melainkan nama file hasil unduhan DI DALAM
+ * aplikasi yang kemungkinan kehilangan ekstensi .apk (unduhan lewat
+ * blob: URL tanpa Content-Disposition: tebakan nama dari guessFileName
+ * hanya UUID tanpa ekstensi, dan mime generik memberi .bin / tanpa
+ * ekstensi — lihat temuan jalur di bawah).
+ *
+ * TEMUAN JALUR NAMA (dari kode, bukan tebakan):
+ * (a) http/https (DownloadManager): guessFileName dari URL/CD/mime —
+ * cukup baik bila CD ada atau path URL berakhiran nama file; rawan
+ * bila path URL berupa hash/UUID tanpa ekstensi + mime generik.
+ * (b) blob: (JS bridge -> saveBase64 -> DownloadLog.saveFile): PALING
+ * RAWAN. guessFileName("blob:https://muse.ai/<uuid>", null, mime)
+ * menghasilkan UUID telanjang; mime application/vnd.android.package-
+ * archive -> "<uuid>.apk" (installer bisa dibuka, nama salah), mime
+ * null / application/octet-stream -> "<uuid>.bin" atau tanpa ekstensi
+ * (Android tidak mengenalinya sebagai APK -> dialog Play Store).
+ * saveFile lama TIDAK menyentuh nama sama sekali (hanya ifBlank ->
+ * "download.bin"). Satu-satunya sumber nama ASLI di jalur blob:
+ * atribut `download` pada anchor yang diklik halaman.
+ * (c) data: (saveDataUrl): guessFileName pada URL data: tidak bisa
+ * diandalkan (segmen terakhir bisa berupa potongan payload).
+ *
+ * PERBAIKAN v6.4 (satu helper, semua jalur): DownloadLog
+ * .resolveFileName — (a) utamakan nama dari atribut download anchor
+ * (khusus blob:, ditangkap listener klik di installBlobHook),
+ * lalu Content-Disposition, (b) segmen terakhir path URL, lalu
+ * tebakan guessFileName; (c) bila tanpa ekstensi (atau ekstensi
+ * generik/mismatch) tambahkan/ganti ekstensi dari mime (apk/pdf/zip/
+ * jpg/png/txt/dll); (d) perbaiki "nama.apk (1)" -> "nama.apk",
+ * duplikat bernomor SEBELUM ekstensi ("nama (1).apk") lewat
+ * uniqueDisplayName (cek MediaStore); (e) hapus karakter tak aman.
+ * Nama AKHIR dicatat "SAVE AS <nama>" di log. saveFile juga
+ * menerapkan helper yang sama sebagai choke point akhir.
+ *
+ * Folder Kantor — PoC v6.3 PAKSA SELEKSI TEKS (copy), 0.6.3-poc.
+ *
+ * LAPORAN DARI HP GURU (3 Des 2026 18:07 WIB, dari dalam aplikasi):
+ * "teks tidak bisa di copi, langsung harus lewat screen hp" — teks di
+ * dalam aplikasi tidak bisa disalin, sehingga Guru harus lewat layar HP
+ * langsung (screenshot) untuk mengambil teks. KRITIS untuk alur kerja
+ * Guru: laporan buat Bro dikirim sebagai teks polos di chat justru
+ * supaya bisa dicopas — bila salin tidak jalan di dalam aplikasi,
+ * alur itu putus.
+ *
+ * HASIL AUDIT KODE (bukan tebakan): kode aplikasi TIDAK mengandung
+ * satu pun pemati seleksi — tanpa OnLongClickListener / onLongClick,
+ * tanpa isLongClickable=false, tanpa setOnTouchListener / onTouch,
+ * tanpa FLAG_SECURE, tanpa pemblokir context menu, tanpa
+ * setTextIsSelectable; WebSettings hanya javaScriptEnabled +
+ * domStorageEnabled + setSupportMultipleWindows +
+ * javaScriptCanOpenWindowsAutomatically. Long-press WebView tidak
+ * pernah disentuh (perilaku bawaan: long-press -> seleksi + action
+ * mode Salin). Tersangka pertama adalah HALAMAN: muse.ai web UI
+ * hampir pasti mematikan seleksi lewat CSS (user-select:none) dan/atau
+ * pencegat JS (onselectstart / oncopy preventDefault).
+ *
+ * KOREKSI DIAGNOSIS (Guru, tap opsi 18:10 WIB): "Menu muncul, tapi
+ * Salin tidak jalan." — SELEKSI teks BERJALAN (teks terseleksi, menu
+ * aksi muncul); yang MACET adalah langkah SALIN-nya. Jadi fokus
+ * BERGESER: bukan (hanya) memaksa user-select, tapi MEMPERBAIKI
+ * JALUR SALIN. Penyebab paling mungkin: (a) handler 'copy' halaman
+ * memanggil preventDefault sehingga salinan sistem dibatalkan, atau
+ * (b) tombol Salin halaman memakai navigator.clipboard.writeText
+ * yang gagal diam-diam di WebView.
+ *
+ * PERBAIKAN v6.3 (injeksi + jembatan, pola installBlobHook v6.2):
+ * (1) JEMBATAN CLIPBOARD NATIVE: @JavascriptInterface
+ * "FolderKantorCopy" (CopyBridge per tab) — copy(text) menulis
+ * langsung ke ClipboardManager.setPrimaryClip, tanpa bergantung
+ * pada halaman. (2) CAPTURE-PHASE COPY HANDLER: document
+ * addEventListener('copy', ..., true) — jalan SEBELUM handler
+ * halaman; membaca window.getSelection().toString() dan mengirimnya
+ * ke jembatan native; lalu stopImmediatePropagation supaya handler
+ * halaman tidak sempat preventDefault (default action tetap jalan).
+ * Bila seleksi kosong, tidak lakukan apa-apa. (3) POLYFILL
+ * navigator.clipboard.writeText (upaya terbaik): alihkan
+ * Clipboard.prototype.writeText (lalu navigator.clipboard.writeText
+ * bila bisa ditimpa) ke jembatan native dengan Promise.resolve();
+ * bila tidak bisa ditimpa, catat ke log dan lanjut — JANGAN crash,
+ * JANGAN blokir halaman. (4) TETAP: injeksi CSS user-select:text +
+ * onselectstart/contextmenu seperti rencana awal (seleksi tetap
+ * dipaksa jalan bila halaman mematikannya).
+ *
+ * Folder Kantor — PoC v6.2 HOOK BLOB (tahan revoke), 0.6.2-poc.
+ *
+ * BUKTI LIVE DARI HP GURU (3 Des 2026 18:00 WIB, v6.1 TERPASANG):
+ * tap PDF tes ke-2 di chat -> toast "Download gagal: fetch blob
+ * gagal: TypeError: Failed to fetch". Jalur blob: v6.1 BERJALAN
+ * (listener terpanggil, blob: dikenali, fetch dieksekusi) — tapi
+ * fetch GAGAL. Penyebab paling mungkin (pola standar aplikasi chat):
+ * halaman membuat blob: URL, memicu klik anchor unduhan, lalu
+ * LANGSUNG memanggil URL.revokeObjectURL(url) secara sinkron — saat
+ * evaluateJavascript kami berjalan (asinkron, sesudahnya), URL sudah
+ * dicabut -> fetch "Failed to fetch". Kemungkinan kedua (lebih
+ * kecil): blob dibuat di iframe/origin berbeda.
+ *
+ * PERBAIKAN v6.2 (hook, bukan tebak ulang): onPageFinished tiap tab
+ * memasang hook URL.createObjectURL/revokeObjectURL — createObjectURL
+ * menyimpan Blob ke registry window.__fkBlobs[url], revokeObjectURL
+ * TIDAK langsung mencabut (tunda 60 detik + hapus dari registry).
+ * downloadBlobViaJs PERTAMA membaca dari registry (probe 1/0 via
+ * ValueCallback -> log "BLOB REGISTRY HIT/MISS"), bila tidak ada
+ * baru fallback ke fetch seperti v6.1. Hook dipasang ulang tiap
+ * page finish (SPA jarang reload penuh, tapi dokumen yang dimuat
+ * ulang harus punya hook lagi); pemasangan gagal dicatat ke log
+ * (bukan crash, bukan toast).
+ *
+ * Folder Kantor — PoC v6.1 UNDUHAN BLOB: + LOG DIAGNOSIS, 0.6.1-poc.
+ *
+ * LAPORAN DARI HP GURU (3 Des 2026 17:37 WIB, dari dalam aplikasi):
+ * tap file .zip tes di chat (tab Anak Magang) -> TIDAK ADA reaksi sama
+ * sekali (tidak ada toast "Download dimulai", tidak ada notifikasi).
+ * startDownload v6 memanggil dm.enqueue DULU baru toast — jadi bila
+ * listener terpanggil, toast "Download dimulai" ATAU "Download gagal"
+ * PASTI muncul. Tidak ada toast apa pun = kemungkinan besar listener
+ * tidak terpanggil (tap membuka preview in-page) ATAU terpanggil
+ * dengan URL blob: yang ditolak DownloadManager — tidak bisa
+ * dibedakan dari v6, karena v6 tidak menulis bukti apa pun. v6.1
+ * menutup kedua celah itu: (1) dukungan blob: / data: via jembatan
+ * JS (fetch + FileReader -> base64 -> simpan ke Download via
+ * MediaStore), (2) log diagnosis unduhan
+ * (folder-kantor-download-log.txt di Download) yang mencatat SETIAP
+ * percobaan unduh — tes berikutnya menghasilkan bukti tertulis walau
+ * toast terlewat.
+ *
  * Folder Kantor — PoC v6 HANDLER UPLOAD + DOWNLOAD, 0.6.0-poc.
  *
  * LAPORAN DARI HP GURU (3 Des 2026 16:01 WIB, dari dalam aplikasi):
@@ -395,8 +532,25 @@ class MainActivity : Activity() {
         // v4 — PENAHANAN: client dipasang SEBELUM loadUrl.
         // v5.1 — ContainmentClient menerima CookieManager profil tab ini
         // untuk di-flush di onPageFinished.
-        wv.webViewClient = ContainmentClient(cookieManager)
+        // v6.2 — ContainmentClient juga menerima index tab: onPageFinished
+        // memasang hook blob (installBlobHook) di dokumen tab ini.
+        wv.webViewClient = ContainmentClient(cookieManager, index)
         wv.webChromeClient = tabChromeClient(wv, index)
+
+        // v6.1 — JEMBATAN JS UNDUHAN BLOB: satu instance per tab
+        // ("FolderKantorBlob"), dipasang SEBELUM loadUrl. Dipakai
+        // downloadBlobViaJs untuk mengambil isi blob: URL lewat
+        // fetch + FileReader di konteks halaman tab itu.
+        wv.addJavascriptInterface(BlobBridge(index), "FolderKantorBlob")
+
+        // v6.3 — JEMBATAN SALIN CLIPBOARD: satu instance per tab
+        // ("FolderKantorCopy"), dipasang SEBELUM loadUrl. Dipakai
+        // capture-phase copy handler + polyfill writeText di
+        // installSelectionFix: copy(text) menulis langsung ke
+        // ClipboardManager — jalur salin yang tidak bergantung pada
+        // halaman (halaman bisa saja preventDefault event copy atau
+        // memakai Clipboard API yang gagal diam-diam di WebView).
+        wv.addJavascriptInterface(CopyBridge(index), "FolderKantorCopy")
 
         // v6 — DOWNLOAD HANDLER: pasang di tab ini. Closure menangkap
         // index tab -> cookie yang diteruskan SELALU dari profil tab ini,
@@ -529,9 +683,15 @@ class MainActivity : Activity() {
      * dipersist ke disk. Ini menutup celah tutup-paksa dari Settings,
      * yang tidak memanggil onPause. Flush dalam try/catch: tidak boleh
      * crash aplikasi.
+     *
+     * v6.2 — client ini juga memasang HOOK BLOB di onPageFinished
+     * (installBlobHook): override URL.createObjectURL/revokeObjectURL
+     * supaya blob: URL tidak dicabut halaman sebelum sempat diunduh.
+     * Hook dipasang ulang tiap page finish (lihat installBlobHook).
      */
     private inner class ContainmentClient(
-        private val tabCookieManager: CookieManager?
+        private val tabCookieManager: CookieManager?,
+        private val tabIndex: Int
     ) : WebViewClient() {
         override fun shouldOverrideUrlLoading(
             view: WebView,
@@ -556,6 +716,19 @@ class MainActivity : Activity() {
                 // Flush gagal = cookie tetap di memori; onPause akan
                 // mencoba lagi. Jangan pernah crash karena flush.
             }
+            // v6.2 — HOOK BLOB: pasang (ulang) hook createObjectURL /
+            // revokeObjectURL di dokumen tab ini. SPA muse.ai jarang
+            // reload penuh, tapi dokumen yang dimuat ulang harus punya
+            // hook lagi — dan pemasangan di page finish menjamin hook
+            // hidup SEBELUM pengguna sempat menekan file apa pun.
+            // installBlobHook menelan semua kegagalan sendiri (log
+            // saja) — tidak boleh crash aplikasi.
+            installBlobHook(view, tabIndex)
+            // v6.3 — PAKSA SELEKSI TEKS (copy): pasang (ulang) injeksi
+            // CSS/JS seleksi di dokumen tab ini (installSelectionFix).
+            // Seperti hook blob: dipasang tiap page finish, idempotent,
+            // gagal = log saja (bukan crash, bukan toast).
+            installSelectionFix(view, tabIndex)
         }
     }
 
@@ -735,6 +908,21 @@ class MainActivity : Activity() {
      * header (URLUtil.guessFileName). Notifikasi selesai standar
      * DownloadManager + toast "Download dimulai". Semua dalam try/catch
      * — download gagal = toast, bukan crash.
+     *
+     * v6.1 — LOG + BLOB: setiap percobaan unduh dicatat ke
+     * folder-kantor-download-log.txt (DownloadLog) — bukti tertulis
+     * bila toast terlewat. URL blob: / data: TIDAK diteruskan ke
+     * DownloadManager (pasti gagal — DownloadManager hanya menerima
+     * http/https): blob: diambil isinya lewat jembatan JS
+     * (downloadBlobViaJs -> FolderKantorBlob.saveBase64), data:
+     * di-decode langsung di Kotlin (saveDataUrl).
+     *
+     * v6.2 — blob: dibaca PERTAMA dari registry hook
+     * (window.__fkBlobs, dipasang installBlobHook di onPageFinished):
+     * downloadBlobViaJs men-probe registry dulu (log "BLOB REGISTRY
+     * HIT/MISS"); fetch hanya fallback bila registry MISS. Ini menahan
+     * pola halaman yang mencabut blob: URL (revokeObjectURL) segera
+     * setelah memicu klik unduhan.
      */
     @Suppress("DEPRECATION")
     private fun startDownload(
@@ -744,8 +932,53 @@ class MainActivity : Activity() {
         contentDisposition: String?,
         mimeType: String?
     ) {
+        // v6.4 — nama file: SATU helper untuk semua jalur (lihat
+        // DownloadLog.resolveFileName). guessFileName hanya tebakan awal
+        // (CD -> segmen URL -> mime); helper yang memutuskan nama akhir:
+        // perbaiki ekstensi dari mime, buang " (N)" sesudah ekstensi,
+        // hapus karakter tak aman. Tanpa ini, unduhan blob: berakhir
+        // bernama UUID tanpa ekstensi / .bin (insiden 18:21 WIB).
+        val guessed = try {
+            URLUtil.guessFileName(url, contentDisposition, mimeType)
+        } catch (_: Throwable) {
+            "download"
+        }
+        val fileName = DownloadLog.resolveFileName(url, contentDisposition, mimeType, guessed)
+        // v6.1 — LOG percobaan unduh: hanya skema + host + nama file +
+        // mime + ada/tidak contentDisposition. TIDAK PERNAH URL lengkap /
+        // cookie / isi file — URL bisa mengandung token sesi.
+        val scheme = try {
+            Uri.parse(url).scheme ?: "?"
+        } catch (_: Throwable) {
+            "?"
+        }
+        val host = try {
+            Uri.parse(url).host ?: "-"
+        } catch (_: Throwable) {
+            "-"
+        }
+        DownloadLog.append(
+            this,
+            "TAB$index LISTENER scheme=$scheme host=$host file=$fileName " +
+                "mime=${mimeType ?: "-"} cd=${if (contentDisposition.isNullOrBlank()) "tidak" else "ya"}"
+        )
+        // v6.1 — blob: / data: jangan ke DownloadManager (pasti gagal).
+        if (url.startsWith("blob:")) {
+            DownloadLog.append(this, "TAB$index BLOB -> JS bridge file=$fileName")
+            downloadBlobViaJs(index, url, fileName, mimeType)
+            return
+        }
+        if (url.startsWith("data:")) {
+            DownloadLog.append(this, "TAB$index DATA -> decode langsung file=$fileName")
+            saveDataUrl(index, url, fileName, mimeType)
+            return
+        }
         try {
-            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            // v6.4 — nama AKHIR untuk DownloadManager: anti-duplikat
+            // ("nama (1).apk", nomor SEBELUM ekstensi). Tanpa ini,
+            // unduhan kedua menimpa / bertabrakan dengan yang pertama.
+            val finalName = DownloadLog.uniqueDisplayName(this, fileName)
+            DownloadLog.append(this, "TAB$index SAVE AS $finalName")
             val request = DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mimeType)
                 .addRequestHeader("User-Agent", userAgent)
@@ -754,7 +987,7 @@ class MainActivity : Activity() {
                 )
                 .setDestinationInExternalPublicDir(
                     Environment.DIRECTORY_DOWNLOADS,
-                    fileName
+                    finalName
                 )
             // Cookie DARI PROFIL tab ini — jangan pernah dari profil lain
             // atau dari CookieManager global (cacat v1).
@@ -767,9 +1000,11 @@ class MainActivity : Activity() {
                 request.addRequestHeader("Cookie", cookie)
             }
             val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
-            Toast.makeText(this, "Download dimulai: $fileName", Toast.LENGTH_SHORT).show()
+            val downloadId = dm.enqueue(request)
+            DownloadLog.append(this, "TAB$index ENQUEUE OK file=$finalName id=$downloadId")
+            Toast.makeText(this, "Download dimulai: $finalName", Toast.LENGTH_SHORT).show()
         } catch (t: Throwable) {
+            DownloadLog.append(this, "TAB$index ENQUEUE GAGAL file=$fileName ${t.javaClass.simpleName}")
             try {
                 Toast.makeText(
                     this,
@@ -778,6 +1013,505 @@ class MainActivity : Activity() {
                 ).show()
             } catch (_: Throwable) {
                 // Toast pun tidak boleh crash aplikasi.
+            }
+        }
+    }
+
+    /**
+     * v6.1 — TOAST DARI THREAD APA PUN: metode @JavascriptInterface
+     * dipanggil dari thread jembatan JS WebView (BUKAN main) — Toast
+     * harus dipost ke main looper. Gagal toast = diam, jangan crash.
+     */
+    private fun toastOnMain(text: String) {
+        try {
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * v6.2 — HOOK BLOB: pasang override URL.createObjectURL /
+     * revokeObjectURL di dokumen tab ini (dipanggil dari
+     * ContainmentClient.onPageFinished, tiap page finish).
+     *
+     * - createObjectURL: Blob yang dibuat halaman disimpan ke registry
+     *   window.__fkBlobs[url] = blob (hanya Blob; MediaSource dan
+     *   kawan-kawan tetap diteruskan ke aslinya tanpa disimpan).
+     * - revokeObjectURL: TIDAK langsung mencabut — pencabutan asli
+     *   ditunda 60 detik (setTimeout), lalu URL dihapus dari registry.
+     *   Selama 60 detik itu, downloadBlobViaJs masih bisa membaca
+     *   Blob dari registry walau halaman sudah "mencabutnya".
+     *
+     * Pemasangan idempotent: window.__fkHookInstalled mencegah
+     * pembungkusan ganda bila onPageFinished terpanggil lagi pada
+     * dokumen yang sama (SPA). Dokumen yang dimuat ulang (window
+     * baru) memasang hook baru. Hasil pemasangan: 'ok' (baru),
+     * 'sudah' (sudah hidup), 'gagal:<alasan>'. 'ok' dicatat ke log
+     * SATU baris (bukti hook hidup — berguna saat diagnosis REGISTRY
+     * MISS); 'sudah' tidak dicatat supaya log tidak berisik; gagal
+     * dicatat ke log — BUKAN crash, BUKAN toast (pemasangan gagal
+     * bukan kesalahan pengguna; fetch fallback v6.1 tetap ada).
+     * v6.4 — PENCATAT NAMA UNDUHAN: hook yang sama juga memasang
+     * listener klik (capture phase, sekali per dokumen via
+     * window.__fkDlHookInstalled) yang mencatat atribut `download`
+     * dari anchor yang diklik (fallback: teks anchor, dipotong 200
+     * karakter) ke window.__fkDlName + window.__fkDlTime. Ini
+     * satu-satunya sumber nama ASLI di jalur blob: (DownloadListener
+     * tidak menerima nama itu — hanya URL blob: + mime). Listener
+     * hanya MEMBACA atribut — tanpa preventDefault /
+     * stopPropagation, jadi tidak mengganggu halaman. Nama dikonsumsi
+     * sekali oleh downloadBlobViaJs (basi > 60 detik = diabaikan).
+     * evaluateJavascript WAJIB di thread UI — dibungkus runOnUiThread.
+     */
+    private fun installBlobHook(view: WebView, tabIndex: Int) {
+        val js = "(function(){try{" +
+            "if(window.__fkHookInstalled){return 'sudah';}" +
+            "window.__fkHookInstalled=true;" +
+            "window.__fkBlobs={};" +
+            "if(!window.__fkDlHookInstalled){window.__fkDlHookInstalled=true;" +
+            "window.__fkDlName='';window.__fkDlTime=0;" +
+            "document.addEventListener('click',function(e){try{var t=e.target;var a=(t&&t.closest)?t.closest('a[download]'):null;if(!a&&t&&t.parentElement&&t.parentElement.closest){a=t.parentElement.closest('a[download]');}if(a){var n=a.getAttribute('download')||'';if(!n){n=(a.textContent||'').trim();}if(n){window.__fkDlName=n.slice(0,200);window.__fkDlTime=Date.now();}}}catch(err){}},true);}" +
+            "var __fkOrigCreate=URL.createObjectURL.bind(URL);" +
+            "var __fkOrigRevoke=URL.revokeObjectURL.bind(URL);" +
+            "URL.createObjectURL=function(b){try{var u=__fkOrigCreate(b);if(b instanceof Blob){window.__fkBlobs[u]=b;}return u;}catch(e){return __fkOrigCreate(b);}};" +
+            "URL.revokeObjectURL=function(u){try{setTimeout(function(){try{__fkOrigRevoke(u);}catch(e){} try{delete window.__fkBlobs[u];}catch(e){}},60000);}catch(e){}};" +
+            "return 'ok';" +
+            "}catch(e){return 'gagal:'+e;}})();"
+        runOnUiThread {
+            try {
+                view.evaluateJavascript(js) { result ->
+                    try {
+                        val r = result
+                        if (r == null) {
+                            DownloadLog.append(this, "TAB$tabIndex HOOK GAGAL (tanpa hasil)")
+                        } else if (r.contains("gagal")) {
+                            DownloadLog.append(this, "TAB$tabIndex HOOK GAGAL ${r.take(120)}")
+                        } else if (r.contains("ok")) {
+                            DownloadLog.append(this, "TAB$tabIndex HOOK OK")
+                        }
+                        // 'sudah' = hook sudah hidup dari page finish
+                        // sebelumnya: tidak perlu log lagi.
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (t: Throwable) {
+                DownloadLog.append(this, "TAB$tabIndex HOOK GAGAL ${t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * v6.3 — PAKSA SELEKSI TEKS (copy): injeksi CSS + JS di dokumen tab
+     * ini (dipanggil dari ContainmentClient.onPageFinished, tiap page
+     * finish — pola installBlobHook v6.2).
+     *
+     * Latar (hasil audit kode + koreksi diagnosis Guru 18:10 WIB):
+     * aplikasi TIDAK mematikan seleksi di mana pun (tanpa
+     * OnLongClickListener, tanpa isLongClickable=false, tanpa
+     * setOnTouchListener, tanpa FLAG_SECURE, tanpa pemblokir context
+     * menu) — long-press WebView masih perilaku bawaan. Gejala yang
+     * dilaporkan BUKAN seleksi mati: "Menu muncul, tapi Salin tidak
+     * jalan" — seleksi BERJALAN, menu aksi muncul, yang macet adalah
+     * langkah SALIN. Jadi perbaikan menyasar JALUR SALIN.
+     *
+     * (a) CSS paksa: <style id="fk-select-style"> dengan
+     * `* { -webkit-user-select:text !important; user-select:text
+     * !important; -webkit-touch-callout:default !important; }` —
+     * !important mengalahkan inline style halaman; disisipkan ke
+     * <head> (fallback documentElement). Hanya memengaruhi seleksi
+     * teks di dalam dokumen WebView — tab bar native tidak tersentuh.
+     * (b) JS: document.onselectstart = return true,
+     * document.oncontextmenu = null (biarkan default — JANGAN
+     * memblokir context menu), plus listener capture-phase di
+     * document untuk 'selectstart' yang stopImmediatePropagation —
+     * listener capture berjalan SEBELUM handler bubble-phase halaman,
+     * jadi pencegat halaman tidak sempat preventDefault; stop
+     * propagation TIDAK membatalkan default action (seleksi tetap
+     * jalan). oncontextmenu sengaja TIDAK diberi capture-blocker: di
+     * WebView, action mode seleksi (Salin) digerakkan oleh seleksi
+     * itu sendiri, bukan oleh event contextmenu — memblokirnya
+     * berisiko mematikan menu bawaan.
+     * (c) JALUR SALIN — CAPTURE-PHASE COPY HANDLER: document
+     * addEventListener('copy', ..., true) — jalan SEBELUM handler
+     * halaman; membaca window.getSelection().toString() dan
+     * mengirimnya ke jembatan native FolderKantorCopy.copy (lihat
+     * CopyBridge — tulis langsung ke ClipboardManager, tanpa
+     * bergantung pada halaman); lalu stopImmediatePropagation supaya
+     * handler halaman tidak sempat preventDefault (default action
+     * tetap jalan — salinan sistem + salinan jembatan menulis teks
+     * yang sama, tidak bentrok). Bila seleksi kosong, tidak lakukan
+     * apa-apa. 'cut' tetap stopImmediatePropagation saja (bukan
+     * gejala yang dilaporkan).
+     * (d) POLYFILL navigator.clipboard.writeText (upaya terbaik):
+     * alihkan Clipboard.prototype.writeText — lalu
+     * navigator.clipboard.writeText (assignment, lalu
+     * Object.defineProperty bila assignment gagal) — ke jembatan
+     * native dengan Promise.resolve(). Bila tidak satu pun bisa
+     * ditimpa, kembalikan 'ok-nopolyfill' (dicatat ke log, bukan
+     * crash, bukan toast) dan lanjut — tombol Salin halaman yang
+     * memakai Clipboard API tetap pakai API bawaan.
+     *
+     * Pemasangan idempotent: window.__fkSelInstalled mencegah
+     * penyisipan ganda bila onPageFinished terpanggil lagi pada
+     * dokumen yang sama (SPA); dokumen yang dimuat ulang (window
+     * baru) memasang lagi. Hasil pemasangan: 'ok' (baru),
+     * 'ok-nopolyfill' (baru, tapi polyfill tidak bisa ditimpa),
+     * 'sudah' (sudah hidup), 'gagal:<alasan>'. 'ok'/'ok-nopolyfill'
+     * dicatat SATU baris ke log (bukti injeksi hidup); 'sudah'
+     * tidak dicatat supaya log tidak berisik; gagal dicatat ke log —
+     * berisik; gagal dicatat ke log — BUKAN crash, BUKAN toast.
+     * evaluateJavascript WAJIB di thread UI — dibungkus runOnUiThread.
+     */
+    private fun installSelectionFix(view: WebView, tabIndex: Int) {
+        val js = "(function(){try{" +
+            "if(window.__fkSelInstalled){return 'sudah';}" +
+            "window.__fkSelInstalled=true;" +
+            "var st=document.createElement('style');st.id='fk-select-style';" +
+            "st.textContent='*{ -webkit-user-select:text !important; user-select:text !important; -webkit-touch-callout:default !important; }';" +
+            "(document.head||document.documentElement).appendChild(st);" +
+            "document.onselectstart=function(){return true;};" +
+            "document.oncontextmenu=null;" +
+            "document.addEventListener('selectstart',function(e){e.stopImmediatePropagation();},true);" +
+            "document.addEventListener('copy',function(e){try{var t=window.getSelection?window.getSelection().toString():'';if(t){FolderKantorCopy.copy(t);}}catch(err){}e.stopImmediatePropagation();},true);" +
+            "document.addEventListener('cut',function(e){e.stopImmediatePropagation();},true);" +
+            "var _poly=false;" +
+            "try{if(window.Clipboard&&Clipboard.prototype){Clipboard.prototype.writeText=function(t){try{FolderKantorCopy.copy(String(t));}catch(e){} return Promise.resolve();};_poly=true;}}catch(err){}" +
+            "if(!_poly){try{var _c=navigator.clipboard;if(_c){try{_c.writeText=function(t){try{FolderKantorCopy.copy(String(t));}catch(e){} return Promise.resolve();};_poly=true;}catch(err){}if(!_poly){try{Object.defineProperty(_c,'writeText',{value:function(t){try{FolderKantorCopy.copy(String(t));}catch(e){} return Promise.resolve();},writable:true,configurable:true});_poly=true;}catch(err2){}}}}catch(err){}}" +
+            "return _poly?'ok':'ok-nopolyfill';" +
+            "}catch(e){return 'gagal:'+e;}})();"
+        runOnUiThread {
+            try {
+                view.evaluateJavascript(js) { result ->
+                    try {
+                        val r = result
+                        if (r == null) {
+                            DownloadLog.append(this, "TAB$tabIndex SEL GAGAL (tanpa hasil)")
+                        } else if (r.contains("gagal")) {
+                            DownloadLog.append(this, "TAB$tabIndex SEL GAGAL ${r.take(120)}")
+                        } else if (r.contains("ok")) {
+                            DownloadLog.append(this, "TAB$tabIndex SEL OK")
+                            if (r.contains("nopolyfill")) {
+                                DownloadLog.append(this, "TAB$tabIndex SEL POLYFILL clipboard tidak bisa ditimpa (tombol Salin halaman tetap pakai API bawaan)")
+                            }
+                        }
+                        // 'sudah' = injeksi sudah hidup dari page finish
+                        // sebelumnya: tidak perlu log lagi.
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (t: Throwable) {
+                DownloadLog.append(this, "TAB$tabIndex SEL GAGAL ${t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * v6.2 — UNDUHAN BLOB: baca PERTAMA dari registry hook
+     * (window.__fkBlobs), fallback ke fetch v6.1 bila MISS.
+     *
+     * Langkah 1 (probe): evaluateJavascript menanyakan apakah
+     * window.__fkBlobs[url] ada — hasil 1 (HIT) / 0 (MISS) sebagai
+     * ANGKA supaya callback tidak perlu mengupas tanda kutip JSON.
+     * Hasil dicatat ke log ("BLOB REGISTRY HIT/MISS") — baris ini
+     * yang membuktikan apakah hook hidup dan blob-nya tertahan.
+     * Langkah 2a (HIT): readBlobFromRegistry — FileReader.readAsDataURL
+     * langsung dari Blob registry -> FolderKantorBlob.saveBase64.
+     * Langkah 2b (MISS): fetchBlobViaJs — jalur v6.1 (fetch + FileReader
+     * -> saveBase64), beserta saveError-nya bila fetch gagal.
+     * Probe gagal (exception apa pun) = perlakukan sebagai MISS dan
+     * jalankan fetch fallback — jangan gagalkan unduhan karena
+     * pemeriksaannya. evaluateJavascript WAJIB di thread UI.
+     */
+    /**
+     * v6.4 — NAMA ASLI DARI ANCHOR: sebelum probe registry,
+     * downloadBlobViaJs menanyakan window.__fkDlName (dicatat listener
+     * klik di installBlobHook — atribut download anchor yang diklik).
+     * Segar < 60 detik (klik pemicu unduhan terjadi tepat sebelum
+     * listener ini terpanggil); basi/kosong = pakai fileName dari
+     * startDownload. Nama hasil probe tetap lewat resolveFileName
+     * (sanitasi + ekstensi dari mime) sebelum dipakai — dan dicatat
+     * ke log ("BLOB NAME ...") bila berbeda dari tebakan awal.
+     */
+    private fun downloadBlobViaJs(index: Int, url: String, fileName: String, mimeType: String?) {
+        val wv = tabWebViews[index]
+        if (wv == null) {
+            DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName (WebView tab tidak ada)")
+            toastOnMain("Download gagal: tab tidak tersedia")
+            return
+        }
+        runOnUiThread {
+            try {
+                wv.evaluateJavascript(
+                    "(function(){try{var n=window.__fkDlName||'';var t=window.__fkDlTime||0;if(!n||(Date.now()-t)>60000){return '';}window.__fkDlName='';window.__fkDlTime=0;return n;}catch(e){return '';}})();"
+                ) { result ->
+                    try {
+                        val anchorName = parseJsString(result)
+                        val resolved = if (!anchorName.isNullOrBlank()) {
+                            DownloadLog.resolveFileName(url, null, mimeType, fileName, anchorName)
+                        } else {
+                            fileName
+                        }
+                        if (resolved != fileName) {
+                            DownloadLog.append(this, "TAB$index BLOB NAME file=$resolved (dari anchor download)")
+                        }
+                        probeRegistryAndRead(index, url, resolved, mimeType)
+                    } catch (t: Throwable) {
+                        DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName name-probe ${t.javaClass.simpleName}")
+                        probeRegistryAndRead(index, url, fileName, mimeType)
+                    }
+                }
+            } catch (t: Throwable) {
+                DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName evaluateJavascript ${t.javaClass.simpleName}")
+                toastOnMain("Download gagal: " + t.javaClass.simpleName)
+            }
+        }
+    }
+
+    /**
+     * v6.4 — KUPAS STRING HASIL evaluateJavascript: hasilnya berupa
+     * literal JSON ("...") — kupas dengan JSONTokener; gagal = pakai
+     * mentahnya tanpa tanda kutip luar. "null" / kosong = "".
+     */
+    private fun parseJsString(result: String?): String {
+        val r = result?.trim() ?: return ""
+        if (r.isEmpty() || r == "null") return ""
+        return try {
+            val v = org.json.JSONTokener(r).nextValue()
+            if (v is String) v else ""
+        } catch (_: Throwable) {
+            r.removeSurrounding("\"")
+        }
+    }
+
+    /**
+     * v6.2 — (dipindah ke fungsi sendiri di v6.4) PROBE REGISTRY +
+     * BACA/FETCH: langkah downloadBlobViaJs setelah nama diputuskan.
+     * Probe registry dulu (log "BLOB REGISTRY HIT/MISS"); HIT ->
+     * readBlobFromRegistry, MISS -> fetchBlobViaJs. Probe gagal =
+     * perlakukan sebagai MISS dan jalankan fetch fallback — jangan
+     * gagalkan unduhan karena pemeriksaannya. evaluateJavascript
+     * WAJIB di thread UI.
+     */
+    private fun probeRegistryAndRead(index: Int, url: String, fileName: String, mimeType: String?) {
+        val wv = tabWebViews[index]
+        if (wv == null) {
+            DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName (WebView tab tidak ada)")
+            toastOnMain("Download gagal: tab tidak tersedia")
+            return
+        }
+        runOnUiThread {
+            try {
+                wv.evaluateJavascript(
+                    "(function(){try{return (window.__fkBlobs && window.__fkBlobs[" + JSONObject.quote(url) + "]) ? 1 : 0;}catch(e){return 0;}})();"
+                ) { result ->
+                    try {
+                        val hit = result?.trim() == "1"
+                        DownloadLog.append(this, "TAB$index BLOB REGISTRY " + (if (hit) "HIT" else "MISS") + " file=$fileName")
+                        if (hit) {
+                            readBlobFromRegistry(index, url, fileName, mimeType)
+                        } else {
+                            fetchBlobViaJs(index, url, fileName, mimeType)
+                        }
+                    } catch (t: Throwable) {
+                        DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName registry-probe ${t.javaClass.simpleName}")
+                        fetchBlobViaJs(index, url, fileName, mimeType)
+                    }
+                }
+            } catch (t: Throwable) {
+                DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName evaluateJavascript ${t.javaClass.simpleName}")
+                toastOnMain("Download gagal: " + t.javaClass.simpleName)
+            }
+        }
+    }
+
+    /**
+     * v6.2 — BACA BLOB DARI REGISTRY HOOK: Blob diambil dari
+     * window.__fkBlobs[url] (bukan fetch) — jadi blob yang sudah
+     * dicabut halaman (revokeObjectURL) tetap bisa dibaca selama
+     * masih dalam masa tunda 60 detik hook. FileReader.readAsDataURL
+     * -> base64 -> FolderKantorBlob.saveBase64 (jalur simpan yang
+     * sama seperti v6.1). Bila blob tidak ada di registry saat dibaca
+     * (balapan dengan penghapus registry), saveError mencatatnya —
+     * dan log REGISTRY HIT di atas tetap menjelaskan bahwa hook
+     * sempat menahan blob itu.
+     */
+    private fun readBlobFromRegistry(index: Int, url: String, fileName: String, mimeType: String?) {
+        val wv = tabWebViews[index]
+        if (wv == null) {
+            DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName (WebView tab tidak ada)")
+            toastOnMain("Download gagal: tab tidak tersedia")
+            return
+        }
+        val js = "(function(){try{" +
+            "var b=(window.__fkBlobs||{})[" + JSONObject.quote(url) + "];" +
+            "if(!b){FolderKantorBlob.saveError('blob tidak ada di registry');return;}" +
+            "var rd=new FileReader();" +
+            "rd.onloadend=function(){FolderKantorBlob.saveBase64(rd.result," + JSONObject.quote(fileName) + "," + JSONObject.quote(mimeType ?: "application/octet-stream") + ");};" +
+            "rd.onerror=function(){FolderKantorBlob.saveError('FileReader gagal membaca blob (registry)');};" +
+            "rd.readAsDataURL(b);" +
+            "}catch(e){FolderKantorBlob.saveError('baca registry gagal: '+e);}})();"
+        runOnUiThread {
+            try {
+                wv.evaluateJavascript(js, null)
+            } catch (t: Throwable) {
+                DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName evaluateJavascript ${t.javaClass.simpleName}")
+                toastOnMain("Download gagal: " + t.javaClass.simpleName)
+            }
+        }
+    }
+
+    /**
+     * v6.1 (dipertahankan v6.2 sebagai fallback) — UNDUHAN BLOB VIA
+     * FETCH: fetch(blob:...) -> blob -> FileReader.readAsDataURL ->
+     * base64 -> FolderKantorBlob.saveBase64. Hanya bisa membaca blob
+     * yang masih ada dan se-origin dengan halaman; bila blob sudah
+     * dicabut (revokeObjectURL) atau beda origin, fetch melempar ->
+     * saveError mencatat alasannya ke log + toast. Dipakai bila
+     * registry hook MISS (blob dibuat sebelum hook terpasang, di
+     * iframe/origin lain, atau hook gagal dipasang).
+     * evaluateJavascript WAJIB di thread UI — dibungkus runOnUiThread.
+     */
+    private fun fetchBlobViaJs(index: Int, url: String, fileName: String, mimeType: String?) {
+        val wv = tabWebViews[index]
+        if (wv == null) {
+            DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName (WebView tab tidak ada)")
+            toastOnMain("Download gagal: tab tidak tersedia")
+            return
+        }
+        val js = "(async function(){try{" +
+            "var r=await fetch(" + JSONObject.quote(url) + ");" +
+            "if(!r.ok){FolderKantorBlob.saveError('fetch blob HTTP '+r.status);return;}" +
+            "var b=await r.blob();" +
+            "var rd=new FileReader();" +
+            "rd.onloadend=function(){FolderKantorBlob.saveBase64(rd.result," + JSONObject.quote(fileName) + "," + JSONObject.quote(mimeType ?: "application/octet-stream") + ");};" +
+            "rd.onerror=function(){FolderKantorBlob.saveError('FileReader gagal membaca blob');};" +
+            "rd.readAsDataURL(b);" +
+            "}catch(e){FolderKantorBlob.saveError('fetch blob gagal: '+e);}})();"
+        runOnUiThread {
+            try {
+                wv.evaluateJavascript(js, null)
+            } catch (t: Throwable) {
+                DownloadLog.append(this, "TAB$index BLOB GAGAL file=$fileName evaluateJavascript ${t.javaClass.simpleName}")
+                toastOnMain("Download gagal: " + t.javaClass.simpleName)
+            }
+        }
+    }
+
+    /**
+     * v6.1 — UNDUHAN DATA: URL (data:<mime>;base64,...) di-decode
+     * langsung di Kotlin — isinya sudah lengkap di URL itu sendiri,
+     * tidak perlu JS dan tidak perlu jaringan. Bukan base64 =
+     * URL-decode biasa. Disimpan via DownloadLog.saveFile (MediaStore,
+     * pola sama seperti log).
+     */
+    private fun saveDataUrl(index: Int, url: String, fileName: String, mimeType: String?) {
+        try {
+            val comma = url.indexOf(',')
+            if (comma < 0) {
+                DownloadLog.append(this, "TAB$index DATA GAGAL file=$fileName (URL data tidak valid)")
+                toastOnMain("Download gagal: URL data tidak valid")
+                return
+            }
+            val header = url.substring(0, comma)
+            val payload = url.substring(comma + 1)
+            val bytes = if (header.contains(";base64")) {
+                Base64.decode(payload, Base64.DEFAULT)
+            } else {
+                java.net.URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
+            }
+            val mime = mimeType
+                ?: header.removePrefix("data:").substringBefore(';').takeIf { it.isNotBlank() }
+            val path = DownloadLog.saveFile(this, fileName, mime, bytes)
+            if (path != null) {
+                DownloadLog.append(this, "TAB$index DATA OK file=$fileName bytes=${bytes.size} -> $path")
+                toastOnMain("File tersimpan di $path")
+            } else {
+                DownloadLog.append(this, "TAB$index DATA GAGAL file=$fileName (tidak bisa menulis)")
+                toastOnMain("Download gagal: tidak bisa menyimpan file")
+            }
+        } catch (t: Throwable) {
+            DownloadLog.append(this, "TAB$index DATA GAGAL file=$fileName ${t.javaClass.simpleName}")
+            toastOnMain("Download gagal: " + t.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * v6.1 — JEMBATAN JS UNTUK UNDUHAN BLOB: (satu instance per tab,
+     * dipasang di setupTab sebagai "FolderKantorBlob"). Metode
+     * @JavascriptInterface dipanggil dari thread jembatan JS WebView
+     * (BUKAN main): tulis file + log boleh langsung di thread itu,
+     * Toast WAJIB lewat toastOnMain. Alasan gagal dipotong 120 karakter
+     * supaya log tetap bersih (pesan error JS tidak mengandung cookie).
+     */
+    private inner class BlobBridge(private val tabIndex: Int) {
+        @JavascriptInterface
+        fun saveBase64(dataUrl: String?, fileName: String?, mimeType: String?) {
+            try {
+                val name = fileName?.ifBlank { null } ?: "download.bin"
+                val data = dataUrl
+                if (data == null) {
+                    DownloadLog.append(this@MainActivity, "TAB$tabIndex BLOB GAGAL file=$name (data kosong)")
+                    toastOnMain("Download gagal: data kosong")
+                    return
+                }
+                val comma = data.indexOf(',')
+                if (!data.startsWith("data:") || comma < 0) {
+                    DownloadLog.append(this@MainActivity, "TAB$tabIndex BLOB GAGAL file=$name (data URL tidak valid)")
+                    toastOnMain("Download gagal: data tidak valid")
+                    return
+                }
+                val bytes = Base64.decode(data.substring(comma + 1), Base64.DEFAULT)
+                val path = DownloadLog.saveFile(this@MainActivity, name, mimeType, bytes)
+                if (path != null) {
+                    DownloadLog.append(this@MainActivity, "TAB$tabIndex BLOB OK file=$name bytes=${bytes.size} -> $path")
+                    toastOnMain("File tersimpan di $path")
+                } else {
+                    DownloadLog.append(this@MainActivity, "TAB$tabIndex BLOB GAGAL file=$name (tidak bisa menulis)")
+                    toastOnMain("Download gagal: tidak bisa menyimpan file")
+                }
+            } catch (t: Throwable) {
+                DownloadLog.append(this@MainActivity, "TAB$tabIndex BLOB GAGAL ${t.javaClass.simpleName}")
+                toastOnMain("Download gagal: " + t.javaClass.simpleName)
+            }
+        }
+
+        @JavascriptInterface
+        fun saveError(reason: String?) {
+            val r = (reason ?: "tidak diketahui").take(120)
+            DownloadLog.append(this@MainActivity, "TAB$tabIndex BLOB GAGAL $r")
+            toastOnMain("Download gagal: $r")
+        }
+    }
+
+    /**
+     * v6.3 — JEMBATAN SALIN CLIPBOARD: (satu instance per tab,
+     * dipasang di setupTab sebagai "FolderKantorCopy"). Metode
+     * @JavascriptInterface dipanggil dari thread jembatan JS WebView
+     * (BUKAN main) — seperti BlobBridge: tulis clipboard + log boleh
+     * langsung di thread itu. copy(text) menulis teks ke
+     * ClipboardManager.setPrimaryClip — jalur salin yang tidak
+     * bergantung pada halaman. ISI TEKS TIDAK PERNAH dicatat ke log
+     * (hanya jumlah karakter) — teks yang disalin bisa berisi apa
+     * saja, dan file log ada di Download publik yang bisa diteruskan.
+     * Salin gagal = log saja (bukan crash, bukan toast): jalur salin
+     * sistem (default action event copy) tetap mendapat gilirannya.
+     */
+    private inner class CopyBridge(private val tabIndex: Int) {
+        @JavascriptInterface
+        fun copy(text: String?) {
+            try {
+                val t = text ?: return
+                if (t.isEmpty()) return
+                val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+                cm.setPrimaryClip(ClipData.newPlainText("Folder Kantor", t))
+                DownloadLog.append(this@MainActivity, "TAB$tabIndex COPY OK chars=${t.length}")
+            } catch (t: Throwable) {
+                DownloadLog.append(this@MainActivity, "TAB$tabIndex COPY GAGAL ${t.javaClass.simpleName}")
             }
         }
     }

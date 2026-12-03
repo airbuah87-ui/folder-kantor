@@ -1,0 +1,131 @@
+FOLDER KANTOR PoC v6.2 — HOOK BLOB TAHAN REVOKE (0.6.2-poc, versionCode 9)
+APK siap kirim — 3 Des 2026 18:05 WIB
+
+BUKTI LIVE DARI HP GURU (3 Des 2026 18:00 WIB, v6.1 TERPASANG —
+"uda 6.1"): tap PDF tes ke-2 di chat (tab Anak Magang) -> toast
+"Download gagal: fetch blob gagal: TypeError: Failed to fetch".
+Jalur blob: v6.1 BERJALAN (listener terpanggil, blob: dikenali,
+fetch dieksekusi) — tapi fetch GAGAL. Ini kemajuan dibanding v6
+(tidak ada reaksi sama sekali) dan v6 di 17:47 WIB
+(IllegalArgumentException dari DownloadManager): untuk pertama
+kalinya unduhan mencapai jembatan JS dan gagal di sana, dengan
+alasan yang tercatat.
+
+APK: app/build/outputs/apk/debug/app-debug.apk (2.609.615 byte)
+SHA-256: 589e18ecb05e020d7c0c5c7bb42a9724f3dfa9a5001405f48ee305cdebf4fc0c
+Salinan nama bersih (SHA sama): your_files/folder-kantor-v62.apk
+Paket: id.magang.folderkantor — install menimpa v6.1 (keystore debug
+sama, versionCode 9 > 8, jadi update biasa, tidak perlu uninstall).
+
+(a) DIAGNOSIS — KENAPA FETCH BLOB GAGAL DI v6.1
+- Pola standar aplikasi chat saat mengunduh lampiran: buat Blob ->
+  URL.createObjectURL(blob) -> buat anchor <a download> -> klik
+  anchor (memicu DownloadListener dengan URL blob:) -> LANGSUNG
+  URL.revokeObjectURL(url) secara sinkron. fetch(blobUrl) kami
+  berjalan ASINKRON (evaluateJavascript setelah DownloadListener
+  terpanggil) — saat fetch dieksekusi, URL sudah dicabut halaman
+  -> fetch melempar "TypeError: Failed to fetch". Persis toast di
+  screenshot 18:00 WIB.
+- Kemungkinan kedua (lebih kecil): blob dibuat di iframe/origin
+  berbeda — hook registry v6.2 hanya dipasang di window utama; bila
+  blob dibuat di iframe, registry MISS dan fetch fallback yang
+  bekerja (bila blob belum dicabut).
+- v6.2 TIDAK menebak ulang: hook menahan blob + log mencatat
+  HIT/MISS tiap percobaan, jadi tes berikutnya membuktikan sendiri
+  jalurnya.
+
+(b) DAFTAR PERUBAHAN v6.2 (dibanding v6.1) — SATU PASANG: HOOK + PROBE
+1. HOOK BLOB (fungsi baru installBlobHook, dipanggil dari
+   ContainmentClient.onPageFinished per tab, tiap page finish):
+   override URL.createObjectURL agar menyimpan Blob ke registry
+   window.__fkBlobs[url] = blob (hanya Blob; MediaSource dan
+   kawan-kawan tetap diteruskan ke aslinya tanpa disimpan), dan
+   override URL.revokeObjectURL agar TIDAK langsung mencabut —
+   pencabutan asli ditunda 60 detik (setTimeout), lalu URL dihapus
+   dari registry. Selama 60 detik itu, unduhan masih bisa membaca
+   Blob dari registry walau halaman sudah "mencabutnya". Pemasangan
+   idempotent (window.__fkHookInstalled mencegah pembungkusan ganda
+   bila onPageFinished terpanggil lagi pada dokumen yang sama —
+   SPA); dokumen yang dimuat ulang (window baru) memasang hook
+   baru. Hasil pemasangan: 'ok' (baru) dicatat SATU baris ke log
+   (bukti hook hidup); 'sudah' tidak dicatat supaya log tidak
+   berisik; gagal dicatat ke log — BUKAN crash, BUKAN toast
+   (pemasangan gagal bukan kesalahan pengguna; fetch fallback v6.1
+   tetap ada). Semua dalam try/catch + IIFE; evaluateJavascript di
+   thread UI. ContainmentClient kini menerima index tab
+   (ContainmentClient(cookieManager, index)) supaya hook + log tahu
+   nomor tabnya — satu-satunya titik konstruksi ada di setupTab.
+2. PROBE REGISTRY DULU (downloadBlobViaJs ditulis ulang): Langkah 1
+   menanyakan window.__fkBlobs[url] via evaluateJavascript dengan
+   ValueCallback — hasil 1 (HIT) / 0 (MISS) sebagai ANGKA supaya
+   callback tidak perlu mengupas tanda kutip JSON. Hasil dicatat ke
+   log ("BLOB REGISTRY HIT/MISS") — baris ini yang membuktikan
+   apakah hook hidup dan blob-nya tertahan. Langkah 2a (HIT):
+   readBlobFromRegistry — FileReader.readAsDataURL langsung dari
+   Blob registry -> FolderKantorBlob.saveBase64 (jalur simpan yang
+   sama seperti v6.1). Langkah 2b (MISS): fetchBlobViaJs — jalur
+   v6.1 (fetch + FileReader -> saveBase64) beserta saveError-nya,
+   tidak berubah satu baris pun. Probe gagal (exception apa pun) =
+   perlakukan sebagai MISS dan jalankan fetch fallback — jangan
+   gagalkan unduhan karena pemeriksaannya.
+3. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil (profil
+   sebelum load) + containment v4 (kedua tab) + penangkap crash
+   (FolderKantorApp -> CrashCatcher) + flush cookie v5.1 (onPause +
+   onPageFinished per profil) + Activity polos + izin INTERNET saja
+   (TIDAK ADA izin baru) + tanpa FLAG_SECURE + tanpa clear-data +
+   tanpa setDataDirectorySuffix + tanpa CookieManager.getInstance()
+   global + file chooser v6 + DownloadListener + log unduhan v6.1 +
+   jalur data: v6.1 + jalur http/https v6.
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+- Build sukses + terverifikasi statis di mesin ini: aapt2 badging
+  (paket, versionCode 9, 0.6.2-poc, minSdk 26, targetSdk 34, izin
+  INTERNET saja), apksigner verify v2+v3, 1 signer, dexdump
+  (installBlobHook 12, __fkBlobs 3, readBlobFromRegistry 6,
+  fetchBlobViaJs 7, revokeObjectURL 1, createObjectURL 1,
+  __fkHookInstalled 1, __fkOrigCreate 1, __fkOrigRevoke 1,
+  evaluateJavascript 7 (v6.1: 2), saveBase64 4, saveError 6,
+  FolderKantorBlob 5, "BLOB REGISTRY" 1, "HOOK OK" 1, "HOOK GAGAL"
+  3; setDataDirectorySuffix hitungan mentah 6 — keenamnya di dalam
+  library androidx.webkit sendiri, 0 pemanggilan dari kode
+  aplikasi, sama seperti v5/v6/v6.1), grep source (clear-data = 0
+  di kode; CookieManager.getInstance = 0 di kode;
+  setDataDirectorySuffix = 0 di kode). Manifest: INTERNET saja,
+  tanpa izin baru. Tidak ada kredensial di proyek. README.md
+  diperbarui ke status v6.2 (jujur — v6.1 belum lolos penuh).
+  Catatan perbaikan saat edit: satu fragmen KDoc sempat kehilangan
+  pembuka /** saat penggantian fungsi downloadBlobViaJs — tertangkap
+  saat pemeriksaan grep dan diperbaiki sebelum build (fragmen
+  dipindah ke KDoc startDownload yang benar; KDoc installBlobHook
+  dibuka dengan benar). Build yang dikirim sudah berisi perbaikan
+  itu.
+- TES LIVE BELUM DITES JALAN: emulator SUDAH TERBUKTI tidak bisa boot
+  di VM ini (tanpa KVM/akselerasi perangkat keras) dan tidak ada
+  perangkat adb. JANGAN dianggap tes live lolos — yang lolos baru
+  verifikasi statis di atas. Kepastiannya hanya dari uji di A35.
+
+CARA UJI DI A35 (Bro/Guru) — TES PENERIMAAN v6.2
+1. Instal APK di atas v6.1 (update biasa; pakai file
+   folder-kantor-v62.apk supaya nama berakhiran .apk bersih).
+   Buka aplikasi. Cek Settings > Aplikasi > Folder Kantor:
+   harus tertulis Versi 0.6.2-poc.
+2. UNDUHAN — tab Anak Magang: di chat, tap file PDF tes (atau
+   kirim file tes baru) -> HARUS ada toast "File tersimpan di
+   Download: ..." -> buka File -> Download: file HARUS ada.
+   Ulangi di tab Bang Buzz.
+3. LOG — buka File -> Download -> folder-kantor-download-log.txt:
+   HARUS ada baris HOOK OK (hook hidup di tab itu) + baris BLOB
+   REGISTRY HIT (blob tertahan dan dibaca dari registry) + baris
+   BLOB OK (file tersimpan + ukuran byte + jalur). KIRIM FILE LOG
+   INI bila unduhan gagal — isinya menunjukkan titik gagalnya.
+   Bila yang muncul BLOB REGISTRY MISS lalu fetch gagal lagi =
+   bukti hook tidak menangkap blob-nya (dibuat sebelum hook
+   terpasang, atau di iframe/origin lain) — laporkan itu apa
+   adanya; patch berikutnya menangani jalur itu.
+4. REGRESI — pastikan yang sudah lolos tetap jalan: upload/kirim
+   gambar di kedua tab; login kedua tab -> tutup aplikasi -> buka
+   lagi: keduanya HARUS masih login; pindah tab -> tidak reload.
+5. Bila v6.2 LOLOS penuh, langkah berikut: dorong perubahan v6.1 +
+   v6.2 ke repo GitHub folder-kantor (repo dibuat di v6, HEAD
+   ac2b218 — v6.1 dan v6.2 belum masuk repo) dan nyatakan PoC
+   selesai.

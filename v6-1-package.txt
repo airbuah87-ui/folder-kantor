@@ -1,0 +1,126 @@
+FOLDER KANTOR PoC v6.1 — UNDUHAN BLOB: + LOG DIAGNOSIS (0.6.1-poc, versionCode 8)
+APK siap kirim — 3 Des 2026 17:42 WIB
+
+LAPORAN GURU (3 Des 2026 17:37 WIB, dari dalam aplikasi): tap file
+.zip tes di chat (tab Anak Magang) -> TIDAK ADA reaksi sama sekali
+(tidak ada toast "Download dimulai", tidak ada notifikasi, tidak ada
+file di Download). KOREKSI: klaim "v6 LOLOS PENUH" (17:36 WIB)
+salah — yang lolos di A35 adalah tab, login bersamaan, sesi, upload,
+dan pindah tab. UNDUHAN FILE DARI CHAT BELUM PERNAH LOLOS. Status v6
+yang benar: lolos sebagian, unduhan gagal.
+
+APK: app/build/outputs/apk/debug/app-debug.apk (2.609.615 byte)
+SHA-256: efe3d66576929973a00299fe381c1e58774157f72ce5d931e4278261c6f81157
+Paket: id.magang.folderkantor — install menimpa v6 (keystore debug
+sama, versionCode 8 > 7, jadi update biasa, tidak perlu uninstall).
+
+(a) DIAGNOSIS — KENAPA TIDAK ADA REAKSI SAMA SEKALI DI v6
+- startDownload v6 memanggil dm.enqueue DULU baru toast "Download
+  dimulai" — jadi bila DownloadListener terpanggil, toast "Download
+  dimulai" ATAU "Download gagal" PASTI muncul. Tidak ada toast apa
+  pun berarti salah satu dari:
+  1. Listener TIDAK terpanggil — tap membuka preview in-page
+     (halaman chat menampilkan lampiran, bukan memicu unduhan), atau
+  2. Listener terpanggil dengan URL blob: (aplikasi chat modern
+     menyajikan lampiran sebagai blob: URL) — DownloadManager hanya
+     menerima http/https; enqueue dengan skema blob: melempar
+     IllegalArgumentException. (Tapi itu pun seharusnya menampilkan
+     toast "Download gagal" dari catch v6 — jadi kemungkinan (1)
+     lebih besar.)
+- v6 tidak menulis bukti apa pun, jadi ini tetap dugaan. v6.1 TIDAK
+  menebak: log diagnosis mencatat SETIAP percobaan unduh, dan
+  dukungan blob: ditambahkan karena tombol unduh di dalam preview
+  pun hampir pasti menghasilkan unduhan blob:.
+
+(b) DAFTAR PERUBAHAN v6.1 (dibanding v6) — SATU PASANG: BLOB: + LOG
+1. LOG DIAGNOSIS UNDUHAN (file baru DownloadLog.kt): setiap
+   percobaan unduh yang sampai ke DownloadListener dicatat SATU
+   BARIS ke folder-kantor-download-log.txt di folder Download
+   publik (MediaStore, pola sama seperti crash log — tanpa izin
+   baru; cadangan di penyimpanan privat aplikasi). Isi tiap baris:
+   waktu, nomor tab, skema URL (http/https/blob/data), host (bila
+   http/https), nama file, mime, ada/tidak contentDisposition, dan
+   hasil (ENQUEUE OK + id, ENQUEUE GAGAL + nama exception, BLOB/DATA
+   OK + ukuran byte + jalur, BLOB/DATA GAGAL + alasan singkat).
+   TIDAK PERNAH URL lengkap (bisa mengandung token sesi), TIDAK
+   PERNAH cookie, TIDAK PERNAH isi file. Log ditulis SEBELUM
+   percobaan unduh dijalankan, supaya kegagalan apa pun tetap
+   tercatat. Bila log KOSONG setelah tap file di chat = bukti
+   listener tidak terpanggil (tap membuka preview, bukan unduhan).
+2. DUKUNGAN BLOB: (DownloadLog.kt + jembatan BlobBridge di
+   MainActivity.kt): bila DownloadListener menerima URL blob:,
+   JANGAN teruskan ke DownloadManager (pasti gagal). Ambil isinya
+   lewat JavaScript di konteks halaman tab itu: evaluateJavascript
+   menjalankan fetch(blobUrl) -> blob -> FileReader.readAsDataURL
+   -> base64 dikirim ke @JavascriptInterface
+   FolderKantorBlob.saveBase64(base64, fileName, mimeType) (satu
+   instance per tab, dipasang di setupTab SEBELUM loadUrl) -> decode
+   base64 -> tulis byte ke folder Download publik via MediaStore
+   (tanpa izin baru; API 26-28 fallback ke penyimpanan privat
+   aplikasi dengan jalur jujur di toast/log). Toast sukses: "File
+   tersimpan di Download: <nama>"; gagal: "Download gagal:
+   <alasan>". fetch gagal (blob sudah dicabut / beda origin / CSP
+   memblokir) -> FolderKantorBlob.saveError(alasan) mencatat ke log
+   + toast. Alasan gagal dipotong 120 karakter supaya log tetap
+   bersih. Metode @JavascriptInterface berjalan di thread jembatan
+   JS (BUKAN main): tulis file + log langsung di thread itu, Toast
+   WAJIB lewat toastOnMain (post ke main looper).
+3. DUKUNGAN DATA: (di-decode langsung di Kotlin, saveDataUrl): URL
+   data:<mime>;base64,... isinya sudah lengkap di URL itu sendiri
+   — tidak perlu JS dan tidak perlu jaringan. Bukan base64 =
+   URL-decode biasa. Disimpan via DownloadLog.saveFile yang sama,
+   dengan log + toast yang sama.
+4. JALUR HTTP/HTTPS TIDAK BERUBAH: DownloadManager + cookie profil
+   tab itu + User-Agent WebView + toast "Download dimulai", hanya
+   ditambah log ENQUEUE OK (dengan id) / ENQUEUE GAGAL (nama
+   exception).
+5. DIPERTAHANKAN tanpa sentuhan: tab bar + isolasi profil (profil
+   sebelum load) + containment v4 (kedua tab) + penangkap crash
+   (FolderKantorApp -> CrashCatcher) + flush cookie v5.1 (onPause +
+   onPageFinished per profil) + Activity polos + izin INTERNET saja
+   (TIDAK ADA izin baru) + tanpa FLAG_SECURE + tanpa clear-data +
+   tanpa setDataDirectorySuffix + tanpa CookieManager.getInstance()
+   global + file chooser v6 + DownloadListener http/https v6.
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+- Build sukses + terverifikasi statis di mesin ini: aapt2 badging
+  (paket, versionCode 8, 0.6.1-poc, minSdk 26, targetSdk 34, izin
+  INTERNET saja), apksigner verify v2+v3, 1 signer, dexdump
+  (addJavascriptInterface 1, evaluateJavascript 2, saveBase64 3,
+  saveError 4, FolderKantorBlob 3, kelas DownloadLog +
+  MainActivity$BlobBridge ada; setDataDirectorySuffix hitungan
+  mentah 6 — keenamnya di dalam library androidx.webkit sendiri,
+  0 pemanggilan dari kode aplikasi, sama seperti v5/v6), grep source
+  (clear-data = 0 di kode; CookieManager.getInstance = 0 di kode;
+  setDataDirectorySuffix = 0 di kode). Manifest: INTERNET saja,
+  tanpa izin baru. Tidak ada kredensial di proyek. README.md
+  diperbarui ke status v6.1 (jujur — v6 lolos sebagian).
+- TES LIVE BELUM DITES JALAN: emulator SUDAH TERBUKTI tidak bisa boot
+  di VM ini (tanpa KVM/akselerasi perangkat keras) dan tidak ada
+  perangkat adb. JANGAN dianggap tes live lolos — yang lolos baru
+  verifikasi statis di atas. Kepastiannya hanya dari uji di A35.
+
+CARA UJI DI A35 (Bro/Guru) — TES PENERIMAAN v6.1
+1. Instal APK di atas v6 (update biasa). Buka aplikasi.
+2. UNDUHAN — tab Anak Magang: di chat, tap file .zip tes ->
+   HARUS ada toast ("File tersimpan di Download: ..." ATAU
+   "Download dimulai: ..." ATAU "Download gagal: ...") -> buka
+   File -> Download: file HARUS ada. Ulangi di tab Bang Buzz
+   (kirim file dari tab itu / minta file ke tab itu).
+3. LOG — buka File -> Download -> folder-kantor-download-log.txt:
+   HARUS ada baris LISTENER (skema/host/nama file/mime) + baris
+   hasil (ENQUEUE OK / BLOB OK / BLOB GAGAL / ENQUEUE GAGAL).
+   KIRIM FILE LOG INI bila unduhan gagal — isinya menunjukkan
+   skema/host/mime dan titik gagalnya; itu bukti untuk patch
+   berikutnya. Bila LOG KOSONG setelah tap file = bukti listener
+   tidak terpanggil (tap membuka preview, bukan unduhan) — laporkan
+   itu apa adanya.
+4. UNDUHAN DARI DALAM PREVIEW (bila tap file membuka preview):
+   cari tombol unduh di dalam preview -> tap -> file HARUS sampai
+   ke Download (jalur blob: inilah yang diperbaiki v6.1).
+5. REGRESI — pastikan yang sudah lolos tetap jalan: upload/kirim
+   gambar di kedua tab; login kedua tab -> tutup aplikasi -> buka
+   lagi: keduanya HARUS masih login; pindah tab -> tidak reload.
+6. Bila v6.1 LOLOS penuh, langkah berikut: dorong perubahan v6.1
+   ke repo GitHub folder-kantor (repo dibuat di v6, HEAD ac2b218 —
+   v6.1 belum masuk repo) dan nyatakan PoC selesai.
