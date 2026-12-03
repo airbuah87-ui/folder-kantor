@@ -1,0 +1,154 @@
+PAKET v7 — "KANTOR CUAN": poles tampilan (nama + ikon + header + tab pil + toast salin + splash)
+================================================================================
+APK: folder-kantor-v7.apk
+Versi: 0.7.0-poc (versionCode 12) — 2.810.628 byte
+SHA-256: e120f4916c84868b83555c3ab9260e244df9ebd3793933cdc63d3ed545507139
+Label aplikasi: "Kantor Cuan" — instal file ini langsung (timpa v6.4).
+
+(a) KONTEKS — dari mana v7 datang
+---------------------------------
+- PoC SELESAI 3 Des 2026 19:27 WIB: semua gerbang lolos di A35 (tab,
+  login bersamaan, sesi, upload, unduhan APK+zip+PDF, salin) dan
+  perubahan v6.1–v6.4 didorong ke repo (commit e2d6e46, 19:28 WIB).
+- Guru 19:29 WIB: "Nanti kita poles kantor biar fresh ya" — polish
+  tampilan. Nama DIPUTUSKAN "Kantor Cuan" 19:50 WIB (4 saran ditolak
+  karena "kita pencari cuan"); desain acuan dikirim 19:51 WIB:
+  Mockup_Kantor_Cuan_v7.webp (tema gelap + emas, logo roket, header
+  "KANTOR CUAN", tab pil ANAK MAGANG/BANG BUZZ dengan titik status,
+  tagline "AI Chat • Real-time • Siap membantu analisis cuan") +
+  Logo_Kantor_Cuan_USDC.webp (roket emas ke bulan sabit, spiral koin
+  USDC biru + koin emas, latar navy gelap).
+- Tambahan dari pembangun (diusulkan 19:53 WIB, Guru setuju masuk v7):
+  (1) label versi di header, (2) titik status = kondisi sesi,
+  (3) toast "Disalin ✓", (4) splash screen roket.
+- GAS 20:02 WIB ("Gas cuan bersama"). Builder pertama terhenti di
+  garis start oleh security notice sistem (pada perintah daftar isi
+  repo) SEBELUM menyentuh apa pun; Guru Gas ke-2 20:03 WIB (lanjut
+  termasuk bila ada pemberitahuan serupa lagi untuk build v7) —
+  build ini dikerjakan dari nol oleh builder ke-2.
+- v7 BUKAN bagian PoC — PoC sudah selesai. v7 hanya poles.
+
+(b) PERUBAHAN v7 (di atas v6.4, tanpa sentuh perilaku WebView/DownloadLog/CopyBridge/cookie flush/profil)
+-----------------------------------------------------------------------------------------------
+1. NAMA + LABEL — strings.xml app_name "Folder Kantor" -> "Kantor
+   Cuan"; error_title ikut berubah. Package TETAP
+   id.magang.folderkantor — update tinggal timpa tanpa uninstall.
+   Versi naik di DUA tempat (pelajaran v6.4): app/build.gradle.kts
+   DAN build-manual.sh — versionCode 12, versionName 0.7.0-poc.
+2. IKON LAUNCHER — dari Logo_Kantor_Cuan_USDC.webp (1600x1600,
+   sudut gambar PUTIH — diisi navy #0b0f1e saat konversi dengan mask
+   rounded-rect, jadi tidak ada sudut putih di ikon): adaptive icon
+   foreground 432x432 (drawable-xxxhdpi) di latar navy; mipmap
+   legacy baru mdpi 48 / hdpi 72 / xhdpi 96 / xxhdpi 144 /
+   xxxhdpi 192. Vector foreground lama (map hijau) DIHAPUS.
+   ic_launcher_background #1B3A2B -> #0b0f1e.
+3. HEADER BARU (native, di atas WebView — buildHeader()): kartu
+   gelap #12172b sudut 18dp berisi logo roket vektor emas
+   (ic_rocket.xml — versi sederhana logo USDC: badan emas, jendela
+   gelap, api oranye) + "KANTOR" putih / "CUAN" emas 22sp tebal +
+   badge "v7" emas kecil (dari strings app_version_label) + ikon
+   muat ulang (ic_refresh.xml) dan beranda (ic_home.xml) — keduanya
+   hanya untuk TAB AKTIF (reload() / loadUrl(HOME_URL)).
+4. TAB PIL (ganti Button polos v5 — buildTabPill()): tiap tab adalah
+   LinearLayout horizontal (dot + label kapital) berlatar pil
+   ber-border — aktif: border emas 2dp + latar #1a1408 + label putih
+   tebal; nonaktif: border #2a3148 + latar #171c30 + label redup.
+   Root diberi latar navy #0b0f1e eksplisit supaya tema gelap-emas
+   konsisten di semua HP, apapun mode sistemnya.
+5. TITIK STATUS SESI (refreshSessionDot()): HIJAU = CookieManager
+   profil tab itu menyimpan cookie apa pun untuk muse.ai, ABU =
+   belum ada cookie / belum load. Dibaca di onPageFinished (setelah
+   flush) + switchTab. JUJUR — indikator KASAR: nama cookie sesi
+   muse.ai tidak diketahui dari luar; halaman bisa saja menyimpan
+   cookie non-sesi sebelum login, sehingga dot bisa hijau padahal
+   belum login. Yang PASTI benar: abu = profil itu belum menyimpan
+   cookie muse.ai sama sekali. Bila Guru menemukan dot hijau padahal
+   belum login, laporkan — v7.1 akan memakai penanda yang lebih
+   tepat (mis. probe DOM / nama cookie yang diketahui).
+6. TOAST SALIN (CopyBridge.copy): setiap salin berhasil -> toast
+   "Disalin ✓" (toast STANDAR sistem, LENGTH_SHORT). Dibatasi 1
+   toast / 1,5 detik (capture handler + polyfill bisa memanggil
+   copy dua kali untuk satu aksi). Logika salin v6.3 TIDAK disentuh
+   — hanya umpan balik sukses. Catatan: pil hijau mockup diganti
+   toast standar karena custom toast view diblokir di API 30+.
+7. SPLASH SCREEN (buildSplashView + hideSplash): overlay fullscreen
+   navy berisi roket besar + "KANTOR" putih / "CUAN" emas +
+   "v7 • Markas pencari cuan" + "Memuat ruang kerja…". Muncul saat
+   aplikasi dibuka; hilang saat WebView pertama selesai load ATAU
+   maks 2,5 detik (fallback Handler) — WebView tetap load di
+   baliknya. GONE (bukan destroy), idempotent.
+8. TEMA — colors.xml: palet v7 (bg #0b0f1e, kartu #12172b/#171c30,
+   emas #e8b64c, teks #f2f4f8, redup #9aa3b2, dot hijau #22c55e,
+   dot abu #6b7280); themes.xml colorPrimary/PrimaryDark/Accent
+   hijau -> navy/emas.
+9. DIPERTAHANKAN tanpa sentuhan: isolasi profil + containment v4 +
+   penangkap crash + flush cookie v5.1 + hook blob v6.2 + jembatan
+   salin v6.3 + sanitasi nama file v6.4 + file chooser v6 + Activity
+   polos + izin INTERNET saja (TIDAK ADA izin baru) + tanpa
+   FLAG_SECURE + tanpa clear-data + tanpa setDataDirectorySuffix +
+   tanpa CookieManager.getInstance() global.
+10. YANG SENGAJA TIDAK DIBANGUN (batas mockup): gelembung sapaan +
+    chip saran di mockup adalah tampilan WEB muse.ai di dalam
+    WebView — bukan bagian aplikasi; isinya tetap chat muse.ai.
+    Glow pada pil aktif diganti border emas + latar keemasan (glow
+    asli butuh elevation/shadow yang tidak stabil di semua perangkat).
+
+(c) HASIL UJI — JUJUR: STATIS LOLOS, LIVE MENUNGGU A35
+------------------------------------------------------
+- build-manual.sh exit 0; aapt2 badging: versionCode 12,
+  0.7.0-poc, label "Kantor Cuan", izin HANYA INTERNET; apksigner
+  v2+v3 lolos, 1 signer. Ketiga salinan APK identik (manual-build +
+  app/build/outputs + your_files/folder-kantor-v7.apk).
+- Dex: buildHeader, buildTabPill, buildSplashView, hideSplash,
+  refreshSessionDot, updateTabDots, "Disalin ✓" ADA; penjaga lama
+  (installBlobHook, installSelectionFix, FolderKantorCopy,
+  resolveFileName) tetap ADA (12 hit). APK berisi ikon baru
+  (drawable-xxxhdpi foreground 432px + 5 mipmap + 3 vektor
+  ic_rocket/ic_refresh/ic_home); 0 keystore di APK.
+- Grep source: setDataDirectorySuffix 0 di kode (1 di KDoc sebagai
+  larangan); CookieManager.getInstance 0 di kode (3 di komentar
+  sebagai larangan); clear-data 0 di kode (2 di KDoc sebagai daftar
+  larangan). Tanpa kredensial di proyek (satu-satunya hit "token"
+  adalah JSONTokener — nama kelas, bukan rahasia).
+- Diff vs HEAD e2d6e46: HANYA file poles — MainActivity.kt (+478/−33),
+  strings/colors/themes, 3 vektor baru, ikon PNG baru (foreground +
+  5 mipmap), versi di gradle + build-manual.sh, README status.
+  Total tracked +499/−57 (+ file baru untracked). TIDAK ADA perubahan di
+  DownloadLog.kt / FolderKantorApp.kt / CrashCatcher.kt / manifest
+  (kecuali tidak ada — manifest TIDAK berubah).
+- TIDAK ADA tes live: emulator tidak bisa boot di mesin ini (tanpa
+  KVM), tidak ada perangkat adb. JANGAN anggap lolos — yang lolos
+  hanya verifikasi statis di atas.
+
+CARA UJI DI A35 (langkah demi langkah):
+1. Instal folder-kantor-v7.apk (timpa v6.4 — keystore debug sama,
+   jadi menimpa tanpa uninstall). Cek: label aplikasi di launcher
+   HARUS "Kantor Cuan" + ikon roket USDC (bukan map hijau).
+   Pengaturan -> Versi: HARUS 0.7.0-poc.
+2. BUKA APLIKASI: splash roket + "KANTOR CUAN" + "v7" HARUS muncul
+   sebentar, lalu hilang sendiri (maks 2,5 detik) dan chat muncul.
+   Bila splash tidak hilang dalam 3 detik = LAPORKAN (bug v7).
+3. HEADER: kartu gelap berisi logo roket + "KANTOR" putih / "CUAN"
+   emas + badge "v7" emas kecil + ikon muat ulang + beranda di kanan.
+   Tap ikon muat ulang -> tab aktif reload; tap beranda -> tab aktif
+   ke muse.ai.
+4. TAB PIL: "ANAK MAGANG" border emas (aktif), "BANG BUZZ" abu.
+   TITIK: hijau = tab itu login aktif; abu = belum login/sesi mati.
+   Cek: kedua tab yang sudah login HARUS hijau. Pindah tab -> pil
+   aktif berganti border emas; dot tidak berubah.
+5. TES SALIN: tekan lama teks -> Salin -> HARUS muncul toast
+   "Disalin ✓" + teks sampai utuh saat ditempel di tempat lain.
+6. REGRESI (jangan sampai v7 merusak yang sudah jalan):
+   - Unduhan APK/zip/PDF dari dalam aplikasi (v6.4): nama file benar
+     + toast "File tersimpan di Download" + tap file -> installer /
+     pembuka yang benar.
+   - Upload: tap + / kirim gambar -> pemilih file muncul, gambar
+     terkirim.
+   - Sesi: tutup aplikasi (swipe dari recent) -> buka lagi -> kedua
+     tab HARUS tetap login.
+   - Pindah tab: chat TIDAK reload, posisi tidak hilang.
+7. Bila v7 LOLOS penuh, langkah berikut: dorong v7 ke repo GitHub
+   folder-kantor (commit + push) dan nyatakan v7 selesai. Bila ada
+   yang meleset (splash tidak hilang / dot salah / toast tidak
+   muncul / label masih "Folder Kantor"), laporkan persisnya +
+   screenshot — jangan menebak.

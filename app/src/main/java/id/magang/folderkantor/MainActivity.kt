@@ -8,13 +8,16 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
@@ -31,6 +34,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -40,6 +44,51 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
+ * Folder Kantor — PoC v7 "KANTOR CUAN" (polish), 0.7.0-poc.
+ *
+ * GURU (3 Des 2026 19:29–19:51 WIB): "Nanti kita poles kantor biar
+ * fresh ya" — nama DIPUTUSKAN "Kantor Cuan" (19:50 WIB, dari 4 saran
+ * yang ditolak karena "kita pencari cuan"), desain acuan dikirim
+ * 19:51 WIB: Mockup_Kantor_Cuan_v7.webp (tema gelap + emas, logo
+ * roket, header "KANTOR CUAN", tab pil ANAK MAGANG/BANG BUZZ dengan
+ * titik status, tagline "AI Chat • Real-time • Siap membantu
+ * analisis cuan") + Logo_Kantor_Cuan_USDC.webp (roket emas ke bulan
+ * sabit, spiral koin USDC biru + koin emas, latar navy gelap).
+ * GAS 20:02 WIB ("Gas cuan bersama").
+ *
+ * LINGKUP v7 — HANYA POLES (tidak ada perubahan perilaku WebView /
+ * DownloadLog / CopyBridge / cookie flush / profil):
+ * 1. Label aplikasi "Kantor Cuan" (package TETAP
+ *    id.magang.folderkantor — update tinggal timpa tanpa uninstall).
+ * 2. Header native baru (kartu gelap #12172b): logo roket + "KANTOR"
+ *    putih / "CUAN" emas + badge "v7" emas kecil + ikon muat ulang /
+ *    beranda (tab aktif saja).
+ * 3. Tab PIL (ganti Button polos v5): pil ber-border — aktif border
+ *    emas + latar keemasan, nonaktif abu. Titik status di tiap pil:
+ *    HIJAU = ada cookie muse.ai di profil tab itu, ABU = belum ada
+ *    cookie (indikator KASAR — lihat refreshSessionDot).
+ * 4. Toast "Disalin ✓" (standar, SHORT) setiap CopyBridge berhasil
+ *    menyalin — dibatasi 1 toast / 1,5 detik. Tanpa ini, salin yang
+ *    gagal diam-diam (bug v6.3) tidak bisa dibedakan dari yang
+ *    berhasil.
+ * 5. Splash screen: overlay roket + "KANTOR CUAN" + "v7" saat
+ *    aplikasi dibuka; hilang saat WebView pertama selesai load atau
+ *    maks 2,5 detik (WebView tetap load di baliknya).
+ * 6. Ikon launcher dari Logo_Kantor_Cuan_USDC.webp (adaptive icon:
+ *    logo sebagai foreground di latar navy #0b0f1e; sudut putih logo
+ *    asli diisi navy saat konversi) + mipmap legacy baru.
+ * 7. Tema: latar #0b0f1e, kartu #12172b/#171c30, emas #e8b64c,
+ *    teks #f2f4f8, redup #9aa3b2. Root diberi latar navy eksplisit
+ *    supaya konsisten di semua HP, apapun mode sistemnya.
+ *
+ * YANG SENGAJA TIDAK DIBANGUN (batas mockup, dicatat jujur): gelembung
+ * sapaan + chip saran di mockup adalah tampilan WEB muse.ai di dalam
+ * WebView — bukan bagian aplikasi; isinya tetap chat muse.ai seperti
+ * biasa. Toast salin adalah toast standar sistem (bukan pil hijau
+ * kustom — custom toast view diblokir di API 30+). Glow pada pil
+ * aktif diganti border emas + latar keemasan (glow asli butuh
+ * elevation/shadow yang tidak stabil di semua perangkat).
+ *
  * Folder Kantor — PoC v6.4 SANITASI NAMA FILE, 0.6.4-poc.
  *
  * INSIDEN (Guru, 3 Des 2026 18:21 WIB, dari dalam aplikasi): tap file
@@ -298,7 +347,22 @@ class MainActivity : Activity() {
 
     private lateinit var tabBar: LinearLayout
     private lateinit var container: FrameLayout
-    private val tabButtons = arrayOfNulls<Button>(2)
+    // v7 — TAB PIL + TITIK SESI (ganti Button polos v5): tiap tab adalah
+    // LinearLayout horizontal (dot + label) berlatar pil ber-border.
+    private val tabPills = arrayOfNulls<LinearLayout>(2)
+    private val tabLabels = arrayOfNulls<TextView>(2)
+    private val tabDots = arrayOfNulls<View>(2)
+    private val tabDotDrawables = arrayOfNulls<GradientDrawable>(2)
+    // v7 — status sesi per tab (hijau = ada cookie muse.ai di profil
+    // tab itu, abu = belum ada cookie). Indikator kasar — lihat
+    // refreshSessionDot.
+    private val tabSessionActive = booleanArrayOf(false, false)
+    // v7 — SPLASH: overlay roket saat aplikasi dibuka; hilang saat
+    // WebView pertama selesai load (atau maks 2,5 detik).
+    private var splashView: View? = null
+    private var splashHidden = false
+    // v7 — pembatas toast salin: 1 toast per 1,5 detik.
+    private var lastCopyToastAt = 0L
     // Satu slot per tab: WebView yang hidup, ATAU error view bila setup
     // tab itu gagal. Keduanya selalu ada setelah setupTab — tidak ada slot
     // kosong, jadi tab bar tidak pernah kehilangan pasangannya.
@@ -349,40 +413,41 @@ class MainActivity : Activity() {
         CrashCatcher.deleteTrace(this)
 
         // --- UI dibangun SECARA PROGRAMATIK (tanpa inflate layout XML). ---
+        // v7 — latar root navy gelap (bukan bawaan tema) supaya tema
+        // gelap-emas konsisten di semua HP, apapun mode sistemnya.
         val density = resources.displayMetrics.density
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0b0f1e"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
-        // Bar tab: SELALU terlihat di atas, dua nama persis spesifikasi.
+        // v7 — HEADER KANTOR CUAN (kartu gelap + logo roket + badge v7 +
+        // tombol muat ulang/beranda). Dibangun buildHeader() di bawah.
+        root.addView(buildHeader())
+
+        // Bar tab v7 — PIL: SELALU terlihat di bawah header, dua nama
+        // persis spesifikasi (huruf kapital seperti mockup). Tiap pil
+        // adalah LinearLayout (dot status + label), bukan Button polos.
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.rgb(0x21, 0x21, 0x21))
+            setBackgroundColor(Color.parseColor("#0b0f1e"))
+            setPadding(
+                (8 * density).toInt(),
+                (6 * density).toInt(),
+                (8 * density).toInt(),
+                (10 * density).toInt()
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (56 * density).toInt()
+                (64 * density).toInt()
             )
         }
         for (i in tabs.indices) {
-            val btn = Button(this).apply {
-                text = tabs[i].label
-                textSize = 16f
-                // Latar tombol diatur ulang oleh updateTabBar(); ini nilai awal.
-                setBackgroundColor(Color.rgb(0x42, 0x42, 0x42))
-                setTextColor(Color.rgb(0xE0, 0xE0, 0xE0))
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    1f
-                )
-                setOnClickListener { switchTab(i) }
-            }
-            tabButtons[i] = btn
-            tabBar.addView(btn)
+            tabBar.addView(buildTabPill(i))
         }
         root.addView(tabBar)
 
@@ -395,12 +460,47 @@ class MainActivity : Activity() {
             )
         }
         root.addView(container)
-        setContentView(root)
+
+        // v7 — SPLASH di atas segalanya: shell FrameLayout membungkus
+        // root + overlay splash (roket + KANTOR CUAN + v7). Overlay
+        // hilang saat WebView pertama selesai load (hideSplash di
+        // onPageFinished) atau maks 2,5 detik (fallback di bawah) —
+        // WebView tetap load di baliknya, splash tidak menghentikan
+        // apa pun. Params FrameLayout eksplisit di addView: root
+        // membawa LinearLayout.LayoutParams, dan FrameLayout akan
+        // ClassCastException bila diberi params jenis lain.
+        val shell = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        shell.addView(
+            root,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        splashView = buildSplashView()
+        shell.addView(
+            splashView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(shell)
 
         // Setup kedua tab SEKALI di awal — keduanya hidup di memori.
         setupTab(0)
         setupTab(1)
         switchTab(0)
+
+        // v7 — fallback splash: hilang maks 2,5 detik walau WebView
+        // belum selesai load (jaringan lambat tidak boleh mengunci
+        // layar di splash selamanya).
+        Handler(Looper.getMainLooper()).postDelayed({ hideSplash() }, 2500)
     }
 
     /**
@@ -596,6 +696,9 @@ class MainActivity : Activity() {
     private fun switchTab(index: Int) {
         if (index == activeTab && tabViews[index] != null) {
             updateTabBar()
+            // v7 — baca ulang dot sesi tab ini (cookie bisa berubah
+            // sejak terakhir dilihat, mis. login di tab ini).
+            refreshSessionDot(index)
             return
         }
         activeTab = index
@@ -603,21 +706,345 @@ class MainActivity : Activity() {
             tabViews[i]?.visibility = if (i == index) View.VISIBLE else View.GONE
         }
         updateTabBar()
+        refreshSessionDot(index)
     }
 
-    /** State tab bar: tab aktif tebal + latar teal, yang lain abu-abu. */
+    /**
+     * v7 — State tab bar PIL: pil aktif border emas + latar keemasan +
+     * label putih tebal; pil nonaktif border abu + latar kartu gelap +
+     * label redup. Dot status diatur updateTabDots() (hijau/abu sesuai
+     * tabSessionActive) — dipanggil di akhir supaya dot selalu segar.
+     */
     private fun updateTabBar() {
-        for (i in tabButtons.indices) {
-            val btn = tabButtons[i] ?: continue
-            if (i == activeTab) {
-                btn.setBackgroundColor(Color.rgb(0x00, 0x69, 0x5C))
-                btn.setTextColor(Color.WHITE)
-                btn.setTypeface(null, Typeface.BOLD)
-            } else {
-                btn.setBackgroundColor(Color.rgb(0x42, 0x42, 0x42))
-                btn.setTextColor(Color.rgb(0xE0, 0xE0, 0xE0))
-                btn.setTypeface(null, Typeface.NORMAL)
+        val density = resources.displayMetrics.density
+        for (i in tabPills.indices) {
+            val pill = tabPills[i] ?: continue
+            val label = tabLabels[i] ?: continue
+            val active = i == activeTab
+            pill.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 999f
+                if (active) {
+                    setColor(Color.parseColor("#1a1408"))
+                    setStroke((2 * density).toInt(), Color.parseColor("#e8b64c"))
+                } else {
+                    setColor(Color.parseColor("#171c30"))
+                    setStroke((2 * density).toInt(), Color.parseColor("#2a3148"))
+                }
             }
+            label.setTextColor(
+                if (active) Color.WHITE else Color.parseColor("#8b93a7")
+            )
+            label.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+        }
+        updateTabDots()
+    }
+
+    /** v7 — Warna dot mengikuti tabSessionActive (hijau/abu). */
+    private fun updateTabDots() {
+        for (i in tabDotDrawables.indices) {
+            tabDotDrawables[i]?.setColor(
+                Color.parseColor(if (tabSessionActive[i]) "#22c55e" else "#6b7280")
+            )
+        }
+    }
+
+    /**
+     * v7 — TITIK STATUS SESI: hijau bila CookieManager profil tab ini
+     * menyimpan cookie apa pun untuk muse.ai, abu bila kosong/belum
+     * load. INDIKATOR KASAR (dicatat jujur di v7-package.txt): nama
+     * cookie sesi muse.ai tidak diketahui dari luar — halaman bisa
+     * saja menyimpan cookie non-sesi sebelum login, sehingga dot bisa
+     * hijau padahal belum login. Yang PASTI benar: abu = profil itu
+     * belum menyimpan cookie muse.ai sama sekali. Dipanggil di
+     * onPageFinished (setelah flush) + switchTab. getCookie sinkron
+     * dan murah (baca memori) — aman di thread UI.
+     */
+    private fun refreshSessionDot(index: Int) {
+        val cm = tabCookieManagers.getOrNull(index)
+        val cookies = try {
+            cm?.getCookie(HOME_URL)
+        } catch (_: Throwable) {
+            null
+        }
+        tabSessionActive[index] = !cookies.isNullOrBlank()
+        updateTabDots()
+    }
+
+    /**
+     * v7 — HEADER KANTOR CUAN: kartu gelap (#12172b, sudut 18dp) berisi
+     * logo roket (vektor emas) + judul dua baris "KANTOR" putih /
+     * "CUAN" emas + badge "v7" emas kecil + tombol muat ulang dan
+     * beranda (hanya tab AKTIF yang dimuat ulang / dibawa ke beranda).
+     * Dibangun programatik seperti tab bar v5 — tanpa inflate XML.
+     */
+    private fun buildHeader(): LinearLayout {
+        val density = resources.displayMetrics.density
+        val pad = (14 * density).toInt()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(Color.parseColor("#12172b"))
+                cornerRadius = 18 * density
+                setStroke((1 * density).toInt(), Color.parseColor("#232a45"))
+            }
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(
+                    (12 * density).toInt(),
+                    (12 * density).toInt(),
+                    (12 * density).toInt(),
+                    (4 * density).toInt()
+                )
+            }
+        }
+        // Logo roket (vektor emas — versi sederhana logo USDC Guru).
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_rocket)
+            layoutParams = LinearLayout.LayoutParams(
+                (34 * density).toInt(),
+                (34 * density).toInt()
+            )
+        }
+        header.addView(logo)
+        // Judul dua baris: KANTOR (putih) / CUAN (emas) + badge v7.
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = (12 * density).toInt()
+            }
+        }
+        val line1 = TextView(this).apply {
+            text = "KANTOR"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+        }
+        titleBox.addView(line1)
+        val line2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val cuan = TextView(this).apply {
+            text = "CUAN"
+            setTextColor(Color.parseColor("#e8b64c"))
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+        }
+        line2.addView(cuan)
+        val badge = TextView(this).apply {
+            text = getString(R.string.app_version_label)
+            setTextColor(Color.parseColor("#0b0f1e"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(Color.parseColor("#e8b64c"))
+                cornerRadius = 999f
+            }
+            setPadding(
+                (7 * density).toInt(),
+                (2 * density).toInt(),
+                (7 * density).toInt(),
+                (2 * density).toInt()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = (8 * density).toInt()
+            }
+        }
+        line2.addView(badge)
+        titleBox.addView(line2)
+        header.addView(titleBox)
+        // Spacer: dorong ikon ke kanan.
+        header.addView(
+            View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    1,
+                    1f
+                )
+            }
+        )
+        // Muat ulang tab aktif.
+        val refresh = ImageView(this).apply {
+            setImageResource(R.drawable.ic_refresh)
+            setColorFilter(Color.parseColor("#9aa3b2"), PorterDuff.Mode.SRC_IN)
+            setPadding(
+                (8 * density).toInt(),
+                (8 * density).toInt(),
+                (8 * density).toInt(),
+                (8 * density).toInt()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                (40 * density).toInt(),
+                (40 * density).toInt()
+            )
+            contentDescription = "Muat ulang"
+            setOnClickListener { tabWebViews[activeTab]?.reload() }
+        }
+        header.addView(refresh)
+        // Beranda tab aktif.
+        val home = ImageView(this).apply {
+            setImageResource(R.drawable.ic_home)
+            setColorFilter(Color.parseColor("#9aa3b2"), PorterDuff.Mode.SRC_IN)
+            setPadding(
+                (8 * density).toInt(),
+                (8 * density).toInt(),
+                (8 * density).toInt(),
+                (8 * density).toInt()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                (40 * density).toInt(),
+                (40 * density).toInt()
+            )
+            contentDescription = "Beranda"
+            setOnClickListener { tabWebViews[activeTab]?.loadUrl(HOME_URL) }
+        }
+        header.addView(home)
+        return header
+    }
+
+    /**
+     * v7 — SATU PIL TAB: LinearLayout horizontal (dot status + label
+     * kapital) berlatar pil. Dot disimpan per tab (tabDotDrawables)
+     * supaya warnanya bisa diubah tanpa membangun ulang pil.
+     */
+    private fun buildTabPill(index: Int): LinearLayout {
+        val density = resources.displayMetrics.density
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1f
+            ).apply {
+                setMargins((6 * density).toInt(), 0, (6 * density).toInt(), 0)
+            }
+            setOnClickListener { switchTab(index) }
+        }
+        val dotBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#6b7280"))
+        }
+        val dot = View(this).apply {
+            background = dotBg
+            layoutParams = LinearLayout.LayoutParams(
+                (10 * density).toInt(),
+                (10 * density).toInt()
+            ).apply {
+                rightMargin = (8 * density).toInt()
+            }
+        }
+        tabDotDrawables[index] = dotBg
+        tabDots[index] = dot
+        pill.addView(dot)
+        val label = TextView(this).apply {
+            text = tabs[index].label.uppercase()
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#8b93a7"))
+        }
+        tabLabels[index] = label
+        pill.addView(label)
+        tabPills[index] = pill
+        return pill
+    }
+
+    /**
+     * v7 — SPLASH SCREEN: overlay fullscreen navy berisi roket besar +
+     * "KANTOR" putih / "CUAN" emas + "v7 • Markas pencari cuan" +
+     * "Memuat ruang kerja…". Ditampilkan di atas root saat aplikasi
+     * dibuka; disembunyikan hideSplash() (GONE — bukan dihancurkan,
+     * supaya tidak ada rebuild bila activity di-recreate).
+     */
+    private fun buildSplashView(): FrameLayout {
+        val density = resources.displayMetrics.density
+        val box = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0b0f1e"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+        val rocket = ImageView(this).apply {
+            setImageResource(R.drawable.ic_rocket)
+            layoutParams = LinearLayout.LayoutParams(
+                (110 * density).toInt(),
+                (110 * density).toInt()
+            ).apply {
+                gravity = Gravity.CENTER
+            }
+        }
+        col.addView(rocket)
+        val t1 = TextView(this).apply {
+            text = "KANTOR"
+            setTextColor(Color.WHITE)
+            textSize = 30f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, (18 * density).toInt(), 0, 0)
+        }
+        col.addView(t1)
+        val t2 = TextView(this).apply {
+            text = "CUAN"
+            setTextColor(Color.parseColor("#e8b64c"))
+            textSize = 30f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        col.addView(t2)
+        val t3 = TextView(this).apply {
+            text = getString(R.string.app_version_label) + "  •  Markas pencari cuan"
+            setTextColor(Color.parseColor("#8b93a7"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(0, (10 * density).toInt(), 0, 0)
+        }
+        col.addView(t3)
+        val t4 = TextView(this).apply {
+            text = "Memuat ruang kerja…"
+            setTextColor(Color.parseColor("#c7cede"))
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, (26 * density).toInt(), 0, 0)
+        }
+        col.addView(t4)
+        box.addView(col)
+        return box
+    }
+
+    /** v7 — Sembunyikan splash (idempotent; GONE, bukan destroy). */
+    private fun hideSplash() {
+        if (splashHidden) return
+        splashHidden = true
+        try {
+            splashView?.visibility = View.GONE
+        } catch (_: Throwable) {
+            // Splash gagal disembunyikan = overlay menutupi WebView:
+            // jangan pernah crash karena ini — percobaan berikut
+            // (page finish tab lain / fallback 2,5 detik) mencoba lagi.
+            splashHidden = false
         }
     }
 
@@ -729,6 +1156,11 @@ class MainActivity : Activity() {
             // Seperti hook blob: dipasang tiap page finish, idempotent,
             // gagal = log saja (bukan crash, bukan toast).
             installSelectionFix(view, tabIndex)
+            // v7 — TITIK SESI + SPLASH: halaman selesai = cookie sesi
+            // sudah di-flush, jadi dot bisa dibaca sekarang; dan
+            // WebView pertama yang selesai menyembunyikan splash.
+            refreshSessionDot(tabIndex)
+            hideSplash()
         }
     }
 
@@ -1022,11 +1454,11 @@ class MainActivity : Activity() {
      * dipanggil dari thread jembatan JS WebView (BUKAN main) — Toast
      * harus dipost ke main looper. Gagal toast = diam, jangan crash.
      */
-    private fun toastOnMain(text: String) {
+    private fun toastOnMain(text: String, duration: Int = Toast.LENGTH_LONG) {
         try {
             Handler(Looper.getMainLooper()).post {
                 try {
-                    Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, text, duration).show()
                 } catch (_: Throwable) {
                 }
             }
@@ -1510,6 +1942,19 @@ class MainActivity : Activity() {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
                 cm.setPrimaryClip(ClipData.newPlainText("Folder Kantor", t))
                 DownloadLog.append(this@MainActivity, "TAB$tabIndex COPY OK chars=${t.length}")
+                // v7 — UMPAN BALIK SALIN: toast "Disalin ✓" (standar,
+                // SHORT — custom toast view diblokir di API 30+, jadi
+                // pil hijau mockup diganti toast sistem yang pasti
+                // tampil). Tanpa ini, salin yang gagal diam-diam (bug
+                // v6.3) tidak bisa dibedakan dari yang berhasil.
+                // Dibatasi 1 toast / 1,5 detik: capture handler +
+                // polyfill bisa memanggil copy dua kali untuk satu
+                // aksi salin yang sama.
+                val now = SystemClock.uptimeMillis()
+                if (now - lastCopyToastAt >= 1500) {
+                    lastCopyToastAt = now
+                    toastOnMain("Disalin ✓", Toast.LENGTH_SHORT)
+                }
             } catch (t: Throwable) {
                 DownloadLog.append(this@MainActivity, "TAB$tabIndex COPY GAGAL ${t.javaClass.simpleName}")
             }

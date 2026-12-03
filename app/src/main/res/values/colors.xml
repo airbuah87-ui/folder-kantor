@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#1B3A2B</color>
+    <!-- v7 KANTOR CUAN: latar navy gelap logo (bukan hijau PoC lagi). -->
+    <color name="ic_launcher_background">#0b0f1e</color>
+    <!-- Palet v7 (tema gelap-emas mockup): latar, kartu, emas, teks, redup. -->
+    <color name="kc_bg">#0b0f1e</color>
+    <color name="kc_card">#12172b</color>
+    <color name="kc_card2">#171c30</color>
+    <color name="kc_gold">#e8b64c</color>
+    <color name="kc_text">#f2f4f8</color>
+    <color name="kc_muted">#9aa3b2</color>
+    <color name="kc_dot_on">#22c55e</color>
+    <color name="kc_dot_off">#6b7280</color>
 </resources>

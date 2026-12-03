@@ -6,7 +6,7 @@ punya profil bernama AndroidX WebKit sendiri (cookie & storage terpisah
 total), keduanya tetap hidup di memori sehingga pindah tab tidak reload
 dan tidak menghilangkan posisi chat.
 
-Status: **v6.4 — 0.6.4-poc (build jadi, tes live di HP menunggu, 3 Des 2026)**.
+Status: **v7 "Kantor Cuan" — 0.7.0-poc (build jadi, tes live di HP menunggu, 3 Des 2026)**. PoC v6–v6.4 SELESAI (semua gerbang lolos di A35, 3 Des 19:27 WIB, didorong ke repo); v7 adalah polish tampilan: nama + ikon baru "Kantor Cuan", header gelap-emas + badge v7, tab pil + titik status sesi, toast "Disalin ✓", splash screen roket.
 v6 lolos tab + isolasi + login bersamaan + sesi + upload di HP, TAPI
 unduhan file dari chat GAGAL di tes live 3 Des 17:37 WIB (tap file .zip
 -> tidak ada reaksi sama sekali). v6.1 menambahkan dukungan unduhan

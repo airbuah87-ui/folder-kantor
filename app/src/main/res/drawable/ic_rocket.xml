@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v7 KANTOR CUAN: roket emas (logo header + splash). Bentuk sederhana
+     dari logo roket USDC Guru — badan emas, jendela gelap, api oranye. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#e8b64c"
+        android:pathData="M12,1.5C14.8,3.4 16.2,6.7 16.2,10.1L18.6,13.4L15.2,12.5C14.4,14.4 13.3,15.8 12,16.8C10.7,15.8 9.6,14.4 8.8,12.5L5.4,13.4L7.8,10.1C7.8,6.7 9.2,3.4 12,1.5Z" />
+    <path
+        android:fillColor="#0b0f1e"
+        android:pathData="M10.1,8.6a1.9,1.9 0 1,0 3.8,0a1.9,1.9 0 1,0 -3.8,0Z" />
+    <path
+        android:fillColor="#ff8c42"
+        android:pathData="M10.4,18.6C10.9,20 11.3,21 12,22C12.7,21 13.1,20 13.6,18.6L12,19.3Z" />
+</vector>

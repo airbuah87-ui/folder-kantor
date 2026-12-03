@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Folder Kantor</string>
-    <string name="error_title">Folder Kantor tidak bisa dibuka</string>
+    <string name="app_name">Kantor Cuan</string>
+    <string name="app_version_label">v7</string>
+    <string name="error_title">Kantor Cuan tidak bisa dibuka</string>
     <string name="error_webview_unavailable">WebView tidak tersedia di perangkat ini (paket WebView/Chrome mungkin dimatikan atau sedang diperbarui). Periksa Chrome / Android System WebView di Pengaturan → Aplikasi, lalu coba lagi.</string>
     <string name="error_crash_title">Aplikasi crash saat dibuka sebelumnya</string>
     <string name="error_crash_hint">Salin atau screenshot teks di bawah ini dan kirim ke Anak Magang — ini jejak crash-nya (hanya jejak error teknis, bukan data pribadi). Jejak yang sama juga tersimpan sebagai file di folder Download HP (folder-kantor-crash-*.txt) — kirim file itu bila teks di layar terpotong.</string>

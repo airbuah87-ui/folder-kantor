@@ -1747,3 +1747,86 @@ menimpa APK lama tanpa uninstall.
 
 Tidak ada langkah berikut yang dijadwalkan — PoC selesai. Bila Guru
 meminta fitur baru, itu pekerjaan baru, bukan bagian PoC ini.
+
+## 43. v7 "KANTOR CUAN" — POLES TAMPILAN (3 Desember 2026, 20:02–20:09 WIB)
+
+**v7 BUKAN bagian PoC** — PoC sudah selesai (§42). Ini pekerjaan baru
+atas permintaan Guru: "Nanti kita poles kantor biar fresh ya"
+(19:29 WIB). Nama DIPUTUSKAN "Kantor Cuan" (19:50 WIB — 4 saran
+ditolak karena "kita pencari cuan"); desain acuan dikirim Guru
+19:51 WIB (Mockup_Kantor_Cuan_v7.webp + Logo_Kantor_Cuan_USDC.webp);
+tambahan dari pembangun (label versi, titik status = kondisi sesi,
+toast "Disalin ✓", splash screen roket) diusulkan 19:53 WIB;
+GAS 20:02 WIB ("Gas cuan bersama").
+
+Insiden build: builder pertama terhenti di garis start oleh security
+notice sistem (pada perintah daftar isi repo) SEBELUM menyentuh apa
+pun; Guru Gas ke-2 20:03 WIB (lanjut termasuk bila ada pemberitahuan
+serupa lagi untuk build v7) — build dikerjakan dari nol oleh builder
+ke-2. Repo tidak berubah selama insiden itu (HEAD tetap e2d6e46).
+
+Isi v7 (0.7.0-poc, versionCode 12): label + ikon launcher baru
+"Kantor Cuan" (logo roket USDC, sudut putih logo diisi navy saat
+konversi); header gelap-emas + badge v7 + ikon muat ulang/beranda
+(tab aktif); tab pil ber-border (aktif emas, nonaktif abu) + titik
+status sesi (hijau = ada cookie muse.ai di profil itu — indikator
+KASAR, lihat v7-package.txt §b.5 — abu = belum ada cookie); toast
+"Disalin ✓" (toast standar sistem, dibatasi 1/1,5 detik); splash
+screen roket (hilang saat WebView pertama selesai load atau maks
+2,5 detik); tema navy/emas. Logika WebView/DownloadLog/CopyBridge/
+cookie flush/profil TIDAK disentuh; izin tetap INTERNET saja.
+
+Verifikasi statis (3 Des 20:09 WIB): build-manual.sh exit 0;
+badging versionCode 12, 0.7.0-poc, label "Kantor Cuan", INTERNET
+saja; apksigner v2+v3, 1 signer; APK 2.810.628 byte, SHA-256
+`e120f4916c84868b83555c3ab9260e244df9ebd3793933cdc63d3ed545507139`
+(tiga salinan identik). Dex: buildHeader, buildTabPill,
+buildSplashView, hideSplash, refreshSessionDot, "Disalin ✓" ada;
+penjaga lama tetap ada. Grep: setDataDirectorySuffix 0 di kode,
+CookieManager.getInstance 0 di kode, clear-data 0 di kode, tanpa
+kredensial. Diff vs e2d6e46: hanya file poles (+499/−57 tracked).
+Detail lengkap + langkah tes live A35: `v7-package.txt`.
+
+Tes live A35 MENUNGGU (splash, header v7, titik hijau/abu, toast
+salin, regresi unduhan/sesi/tab). Bila lolos penuh: dorong v7 ke repo
+GitHub dan nyatakan v7 selesai.
+
+## 44. VERDIK AKHIR — v7 SELESAI (3 Desember 2026, 20:19 WIB)
+
+**v7 "Kantor Cuan" dinyatakan SELESAI.** Semua gerbang penerimaan
+lolos di Samsung A35 Guru (live, dari dalam aplikasi) — bukan lagi
+verifikasi statis:
+
+| Gerbang | Hasil live | Waktu (WIB) |
+|---|---|---|
+| Header v7 (kartu gelap + roket + KANTOR/CUAN + badge v7 + ikon muat ulang/beranda), tab pil (ANAK MAGANG border emas aktif + BANG BUZZ), titik hijau KEDUA tab (kedua sesi login aktif) | LOLOS — screenshot 20:16 | 3 Des 20:16 |
+| Splash roket (muncul dulu lalu menghilang sendiri) | LOLOS — "roket muncul dulu baru menghilang" | 3 Des 20:17 |
+| Label launcher "Kantor Cuan" + ikon roket USDC di home screen | LOLOS — screenshot home screen 20:17 ("Ikon nya keren") | 3 Des 20:17 |
+| Toast salin "Disalin ✓" (tekan lama -> Salin -> toast muncul, teks sampai utuh) | LOLOS — "Salin uda bisa" | 3 Des 20:18 |
+| Unduhan PDF (regresi jalur blob v6.4) | LOLOS — "Jalan juga file pdf" | 3 Des 20:18 |
+| Upload + sesi bertahan setelah tutup aplikasi + pindah tab tanpa reload | LOLOS — "aman semua" | 3 Des 20:19 |
+
+Perubahan v7 didorong ke repo GitHub folder-kantor dalam SATU
+commit di atas e2d6e46 (lihat pesan commit). APK dan debug.keystore
+TIDAK masuk repo (gitignore) — checkout baru membuat keystore debug
+sendiri dan tidak bisa menimpa APK lama tanpa uninstall.
+
+Batas jujur v7 yang tetap berlaku (dari §43 + v7-package.txt §b.5):
+- Titik status sesi adalah indikator KASAR: hijau = profil tab itu
+  menyimpan cookie muse.ai apa pun — halaman bisa menyimpan cookie
+  non-sesi sebelum login, jadi dot bisa hijau padahal belum login.
+  Yang pasti benar: abu = profil itu belum menyimpan cookie muse.ai
+  sama sekali. Di tes live 20:16 kedua dot hijau dan kedua tab
+  memang sudah login — TIDAK ditemukan dot hijau palsu, jadi v7.1
+  belum diperlukan. Bila Guru menemukan dot hijau padahal belum
+  login, laporkan — v7.1 akan memakai penanda yang lebih tepat
+  (mis. probe DOM / nama cookie yang diketahui).
+- Toast salin adalah toast STANDAR sistem, bukan pil hijau mockup
+  (custom toast view diblokir di API 30+).
+- Gelembung sapaan + chip saran di mockup adalah tampilan WEB
+  muse.ai di dalam WebView — bukan bagian aplikasi; isinya tetap
+  chat muse.ai.
+
+Tidak ada langkah berikut yang dijadwalkan — v7 selesai. Bila Guru
+meminta fitur baru (mis. v7.1), itu pekerjaan baru, bukan bagian
+v7 ini.

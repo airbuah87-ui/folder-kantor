@@ -11,8 +11,8 @@ android {
         applicationId = "id.magang.folderkantor"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.6.4-poc"
+        versionCode = 12
+        versionName = "0.7.0-poc"
     }
 
     buildTypes {
